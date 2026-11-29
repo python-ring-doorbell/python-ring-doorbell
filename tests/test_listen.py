@@ -193,3 +193,18 @@ async def test_listen_fcm_fail(auth, mocker, caplog):
         )
         == 1
     )
+
+
+async def test_legacy_ding_kind(auth):
+    """A legacy HANDLE_NEW_DING push is reported as a ding that is ringing."""
+    ring = Ring(auth)
+    listener = RingEventListener(ring)
+    events = []
+    listener.add_notification_callback(events.append)
+
+    msg = load_alert_v1("doorbot_ding", 123456781)
+    listener._on_notification(msg, "12345678")
+
+    assert len(events) == 1
+    assert events[0].kind == "ding"
+    assert events[0].state == "ringing"
