@@ -10,17 +10,15 @@ import asyncio
 import contextlib
 import logging
 import re
-import ssl
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from json import dumps as json_dumps
 from json import loads as json_loads
 from typing import TYPE_CHECKING, Any, TypeAlias
 
+from aiohttp import WSMsgType
 from async_timeout import timeout as asyncio_timeout
-from websockets.asyncio.client import connect
 
 from ring_doorbell.const import (
     APP_API_URI,
@@ -30,9 +28,10 @@ from ring_doorbell.const import (
 from ring_doorbell.exceptions import RingError
 
 if TYPE_CHECKING:
+    import ssl
     from collections.abc import Coroutine
 
-    from websockets.asyncio.client import ClientConnection
+    from aiohttp import ClientWebSocketResponse
 
     from .ring import Ring
 
@@ -75,7 +74,7 @@ class RingWebRtcStream:
         self.device_api_id = device_api_id
         self.sdp_offer: str | None = None
         self.sdp: str | None = None
-        self.websocket: ClientConnection | None = None
+        self.websocket: ClientWebSocketResponse | None = None
         self.is_alive = True
         self.ping_task: asyncio.Task | None = None
         self.read_task: asyncio.Task | None = None
@@ -147,18 +146,15 @@ class RingWebRtcStream:
                 ticket,
             )
             ws_uri = RTC_STREAMING_WEB_SOCKET_ENDPOINT.format(uuid.uuid4(), ticket)
-            loop = asyncio.get_running_loop()
-
-            if not self.ssl_context:
-                # create_default_context() blocks the event loop
-                self.ssl_context = await loop.run_in_executor(
-                    None, ssl.create_default_context
+            async with asyncio.timeout(10):
+                self.websocket = await self._ring.auth.session.ws_connect(
+                    ws_uri,
+                    headers={"User-Agent": "android:com.ringapp"},
+                    ssl=self.ssl_context or True,
+                    heartbeat=20,
+                    compress=15,
+                    max_msg_size=2**20,
                 )
-            self.websocket = await connect(
-                ws_uri,
-                user_agent_header="android:com.ringapp",
-                ssl=self.ssl_context,
-            )
 
             self.dialog_id = str(uuid.uuid4())
             offer_msg = {
@@ -178,7 +174,7 @@ class RingWebRtcStream:
             _LOGGER.debug("Starting reader task")
             self.read_task = asyncio.create_task(self.reader())
 
-            await self.websocket.send(json_dumps(offer_msg))
+            await self.websocket.send_json(offer_msg)
 
             self._offered_event.set()
 
@@ -191,7 +187,7 @@ class RingWebRtcStream:
             assert self.websocket
         activate_msg = self.get_session_message("activate_session", {})
         _LOGGER.debug("Sending activate_session message: %s", activate_msg)
-        await self.websocket.send(json_dumps(activate_msg))
+        await self.websocket.send_json(activate_msg)
 
         self._last_keep_alive = time.time()
         self.ping_task = asyncio.create_task(self.pinger())
@@ -219,7 +215,7 @@ class RingWebRtcStream:
         _LOGGER.debug(
             "Sending ice candidate for mlineindex %s: %s", m_line_index, candidate
         )
-        await self.websocket.send(json_dumps(ice_msg))
+        await self.websocket.send_json(ice_msg)
 
     async def keep_alive(self) -> None:
         """Keep alive the rtc stream."""
@@ -242,9 +238,10 @@ class RingWebRtcStream:
         if TYPE_CHECKING:
             assert self.websocket
         async for message in self.websocket:
-            if TYPE_CHECKING:
-                assert isinstance(message, str)
-            await self.handle_message(message)
+            if message.type in (WSMsgType.TEXT, WSMsgType.BINARY):
+                await self.handle_message(message.data)
+            elif message.type == WSMsgType.ERROR:
+                raise message.data
 
     async def pinger(self) -> None:
         """Ping to keep the session alive."""
@@ -258,7 +255,7 @@ class RingWebRtcStream:
         ):
             await asyncio.sleep(self.PING_TIME_SECONDS)
             ping = self.get_session_message("ping", {})
-            await self.websocket.send(json_dumps(ping))
+            await self.websocket.send_json(ping)
 
     def handle_ice_message(self, message: dict) -> None:
         """Handle an ice candidate message."""
@@ -391,7 +388,7 @@ class RingWebRtcStream:
             if not read_task.done() and read_task is not asyncio.current_task():
                 await read_task
 
-    async def handle_message(self, message_str: str) -> None:  # noqa: C901, PLR0912
+    async def handle_message(self, message_str: str | bytes) -> None:  # noqa: C901, PLR0912
         """Handle a message from the web socket."""
         if TYPE_CHECKING:
             assert self.websocket
@@ -409,7 +406,7 @@ class RingWebRtcStream:
                     "camera_options", {"stealth_mode": False}
                 )
                 _LOGGER.debug("Sending camera options: %s", camera_options)
-                await self.websocket.send(json_dumps(camera_options))
+                await self.websocket.send_json(camera_options)
             else:
                 _LOGGER.debug("Received notification: %s", message)
         elif method == "session_created":

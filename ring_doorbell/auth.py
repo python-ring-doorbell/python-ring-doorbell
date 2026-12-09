@@ -70,7 +70,8 @@ class Auth:
         self._auth = BasicAuth(OAuth.CLIENT_ID, "")
 
     @property
-    def _session(self) -> ClientSession:
+    def session(self) -> ClientSession:
+        """Return the HTTP session used for Ring requests."""
         if self.http_client_session:
             return self.http_client_session
         if self._local_session is None:
@@ -97,7 +98,7 @@ class Auth:
                 username, password, scope=OAuth.SCOPE, include_client_id=True
             )
             data = dict(urldecode(body))
-            resp = await self._session.request(
+            resp = await self.session.request(
                 "POST",
                 OAuth.ENDPOINT,
                 data=data,
@@ -130,7 +131,7 @@ class Auth:
                 refresh_token=self._token["refresh_token"]
             )
             data = dict(urldecode(body))
-            resp = await self._session.request(
+            resp = await self.session.request(
                 "POST", OAuth.ENDPOINT, data=data, headers=headers, auth=self._auth
             )
             async with resp:
@@ -216,7 +217,7 @@ class Auth:
                     headers=headers,
                 )
 
-                resp = await self._session.request(
+                resp = await self.session.request(
                     method, url, headers=headers, data=data, **kwargs
                 )
             except TokenExpiredError:
@@ -227,7 +228,7 @@ class Auth:
                     body=data,
                     headers=headers,
                 )
-                resp = await self._session.request(
+                resp = await self.session.request(
                     method, url, headers=headers, data=data, **kwargs
                 )
         except AuthenticationError:
