@@ -66,6 +66,7 @@ jobs:
         if: matrix.python == '3.12'
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         with:
+          git-commit: ${{ github.event.pull_request.head.sha || github.sha }}
           file: coverage.xml
           flag-name: ${{ matrix.os }}
           parallel: true
@@ -78,4 +79,5 @@ jobs:
       - name: Close parallel build
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         with:
+          git-commit: ${{ github.event.pull_request.head.sha || github.sha }}
           parallel-finished: true
