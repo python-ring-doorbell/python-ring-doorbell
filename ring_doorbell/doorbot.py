@@ -3,17 +3,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import aiofiles
-from typing_extensions import deprecated
 
 from ring_doorbell.const import (
-    API_URI_SNAPSHOT,
     DEFAULT_VIDEO_DOWNLOAD_TIMEOUT,
     DINGS_ENDPOINT,
     DOORBELL_2_KINDS,
@@ -29,6 +25,7 @@ from ring_doorbell.const import (
     DOORBELL_GEN2_KINDS,
     DOORBELL_KINDS,
     DOORBELL_PRO_2_KINDS,
+    DOORBELL_PRO_4K_BATTERY_KINDS,
     DOORBELL_PRO_4K_WIRED_KINDS,
     DOORBELL_PRO_KINDS,
     DOORBELL_VOL_MAX,
@@ -38,7 +35,6 @@ from ring_doorbell.const import (
     DOORBELLS_ENDPOINT,
     FILE_EXISTS,
     HEALTH_DOORBELL_ENDPOINT,
-    ICE_SERVERS,
     LIVE_STREAMING_ENDPOINT,
     MSG_ALLOWED_VALUES,
     MSG_BOOLEAN_REQUIRED,
@@ -47,21 +43,18 @@ from ring_doorbell.const import (
     MSG_VOL_OUTBOUND,
     PEEPHOLE_CAM_KINDS,
     SETTINGS_ENDPOINT,
-    SNAPSHOT_ENDPOINT,
-    SNAPSHOT_TIMESTAMP_ENDPOINT,
-    TAKE_SNAPSHOT_ENDPOINT,
     URL_RECORDING,
     URL_RECORDING_SHARE_PLAY,
     RingCapability,
 )
 from ring_doorbell.exceptions import RingError
 from ring_doorbell.generic import RingGeneric
-from ring_doorbell.webrtcstream import RingWebRtcMessageCallback, RingWebRtcStream
+from ring_doorbell.videodevice import RingVideoDevice
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class RingDoorBell(RingGeneric):
+class RingDoorBell(RingVideoDevice):
     """Implementation for Ring Doorbell."""
 
     if TYPE_CHECKING:
@@ -71,7 +64,6 @@ class RingDoorBell(RingGeneric):
         """Initialise the doorbell."""
         super().__init__(ring, device_api_id)
         self.shared = shared
-        self._webrtc_streams: dict[str, RingWebRtcStream] = {}
 
     @property
     def family(self) -> str:
@@ -110,6 +102,8 @@ class RingDoorBell(RingGeneric):
             return "Doorbell Wired"
         if self.kind in DOORBELL_WIRED_PLUS_2_KINDS:
             return "Wired Doorbell Plus (2nd Gen)"
+        if self.kind in DOORBELL_PRO_4K_BATTERY_KINDS:
+            return "Battery Doorbell 4K Pro"
         if self.kind in DOORBELL_BATTERY_PRO_KINDS:
             return "Battery Doorbell Pro"
         if self.kind in DOORBELL_BATTERY_KINDS:
@@ -136,6 +130,7 @@ class RingDoorBell(RingGeneric):
                 + DOORBELL_4_KINDS
                 + DOORBELL_GEN2_KINDS
                 + DOORBELL_BATTERY_KINDS
+                + DOORBELL_PRO_4K_BATTERY_KINDS
                 + DOORBELL_BATTERY_PRO_KINDS
                 + PEEPHOLE_CAM_KINDS
             )
@@ -169,6 +164,7 @@ class RingDoorBell(RingGeneric):
                 + DOORBELL_WIRED_KINDS
                 + DOORBELL_WIRED_PLUS_2_KINDS
                 + DOORBELL_BATTERY_KINDS
+                + DOORBELL_PRO_4K_BATTERY_KINDS
                 + DOORBELL_BATTERY_PRO_KINDS
                 + DOORBELL_GEN2_KINDS
                 + DOORBELL_ELITE_KINDS
@@ -430,65 +426,6 @@ class RingDoorBell(RingGeneric):
             return alerts.get("connection")
         return None
 
-    @deprecated("Use async_take_snapshot() instead")
-    async def async_get_snapshot(
-        self, retries: int = 3, delay: int = 1, filename: str | None = None
-    ) -> bytes | None:
-        """Take a snapshot and download it."""
-        url = SNAPSHOT_TIMESTAMP_ENDPOINT
-        payload = {"doorbot_ids": [self._attrs.get("id")]}
-        await self._ring.async_query(url, method="POST", json=payload)
-        request_time = time.time()
-        for _ in range(retries):
-            await asyncio.sleep(delay)
-            resp = await self._ring.async_query(url, method="POST", json=payload)
-            response = resp.json()
-            if response["timestamps"][0]["timestamp"] / 1000 > request_time:
-                resp = await self._ring.async_query(
-                    SNAPSHOT_ENDPOINT.format(self._attrs.get("id"))
-                )
-                snapshot = resp.content
-                if filename:
-                    async with aiofiles.open(filename, "wb") as jpg:
-                        await jpg.write(snapshot)
-                    return None
-                return snapshot
-        return None
-
-    async def async_take_snapshot(
-        self, max_age: int = 30, max_wait: int = 10, filename: str | None = None
-    ) -> bytes | None:
-        """
-        Take a snapshot and download it.
-
-        If a snapshot already exists which is less that max_age seconds old, it will
-        be returned immediately. Otherwise, we'll wait at most max_wait seconds for
-        a fresh one before giving up. A 404 response from this method typically
-        indicates a server-side timeout (try increasing max_wait).
-        """
-        request_time_s = time.time()
-        oldest_ms = int((request_time_s - max_age) * 1000)
-
-        params = {
-            "after-ms": oldest_ms,
-            "max-wait-ms": max_wait * 1000,
-            "extras": "force",
-        }
-
-        resp = await self._ring.async_query(
-            TAKE_SNAPSHOT_ENDPOINT.format(self._attrs.get("id")),
-            extra_params=params,
-            base_uri=API_URI_SNAPSHOT,
-            timeout=max_wait + 1,
-        )
-
-        snapshot = resp.content
-        if filename:
-            async with aiofiles.open(filename, "wb") as jpg:
-                await jpg.write(snapshot)
-            return None
-        return snapshot
-
     def _motion_detection_state(self) -> bool | None:
         if settings := self._attrs.get("settings"):
             return settings.get("motion_detection_enabled")
@@ -518,84 +455,6 @@ class RingDoorBell(RingGeneric):
         payload = {"motion_settings": {"motion_detection_enabled": state}}
 
         await self._ring.async_query(url, method="PATCH", json=payload)
-
-    async def generate_webrtc_stream(
-        self, sdp_offer: str, *, keep_alive_timeout: int | None = 30
-    ) -> str:
-        """Generate the rtc stream."""
-        if session_id := RingWebRtcStream.get_sdp_session_id(sdp_offer):
-
-            async def _close_callback() -> None:
-                await self.close_webrtc_stream(session_id)
-
-            stream = RingWebRtcStream(
-                self._ring,
-                self.device_api_id,
-                keep_alive_timeout=keep_alive_timeout,
-                on_close_callback=_close_callback,
-            )
-            sdp_answer = await stream.generate(sdp_offer)
-            # generate will raise if no sdp answer as no callback passed
-            assert sdp_answer  # noqa: S101
-            self._webrtc_streams[session_id] = stream
-            return sdp_answer
-        msg = "Unable to generate the stream, could not extract session id from offer."
-        raise RingError(msg)
-
-    async def generate_async_webrtc_stream(
-        self,
-        sdp_offer: str,
-        session_id: str,
-        on_message_callback: RingWebRtcMessageCallback,
-        *,
-        keep_alive_timeout: int | None = 60 * 5,
-    ) -> None:
-        """Generate the rtc stream. Will callback with answers and ICE candidates."""
-
-        async def _close_callback() -> None:
-            await self.close_webrtc_stream(session_id)
-
-        stream = RingWebRtcStream(
-            self._ring,
-            self.device_api_id,
-            on_message_callback=on_message_callback,
-            keep_alive_timeout=keep_alive_timeout,
-            on_close_callback=_close_callback,
-        )
-        self._webrtc_streams[session_id] = stream
-        await stream.generate(sdp_offer)
-
-    async def on_webrtc_candidate(
-        self, session_id: str, candidate: str, multi_line_index: int
-    ) -> None:
-        """Send an ICE candidate."""
-        if stream := self._webrtc_streams.get(session_id):
-            await stream.on_ice_candidate(candidate, multi_line_index)
-        else:
-            msg = "Ice candidate received before stream has been created."
-            raise RingError(msg)
-
-    async def close_webrtc_stream(self, session_id: str) -> None:
-        """Close the rtc stream."""
-        stream = self._webrtc_streams.pop(session_id, None)
-        if stream:
-            await stream.close()
-
-    def sync_close_webrtc_stream(self, session_id: str) -> None:
-        """Close the rtc stream."""
-        stream = self._webrtc_streams.pop(session_id, None)
-        if stream:
-            stream.sync_close()
-
-    async def keep_alive_webrtc_stream(self, sdp_session_id: str) -> None:
-        """Keep alive the rtc stream."""
-        stream = self._webrtc_streams.get(sdp_session_id, None)
-        if stream:
-            await stream.keep_alive()
-
-    def get_ice_servers(self) -> list[str]:
-        """Return the ICE servers."""
-        return ICE_SERVERS
 
     DEPRECATED_API_QUERIES: ClassVar = {
         *RingGeneric.DEPRECATED_API_QUERIES,

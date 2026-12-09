@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from itertools import chain
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -260,8 +261,20 @@ class Ring:
         alerts: dict[tuple[int, int, str], RingEvent] = {}
         for re in self.push_dings_data:
             key = (re.doorbot_id, re.id, re.kind)
-            if key not in alerts or re.now > alerts[key].now:
+            previous = alerts.get(key)
+            if previous is None or re.now > previous.now:
                 alerts[key] = re
+            elif re.now == previous.now:
+                described = (
+                    previous if previous.description and not re.description else re
+                )
+                alerts[key] = replace(
+                    re,
+                    detection_type=re.detection_type or previous.detection_type,
+                    description=described.description,
+                    description_provider=described.description_provider
+                    or previous.description_provider,
+                )
 
         for ding_data in self.dings_data:
             expires_at = ding_data.get("now") + ding_data.get("expires_in")

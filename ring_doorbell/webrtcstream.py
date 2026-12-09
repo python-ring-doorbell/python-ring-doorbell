@@ -146,16 +146,7 @@ class RingWebRtcStream:
                 ticket,
             )
             ws_uri = RTC_STREAMING_WEB_SOCKET_ENDPOINT.format(uuid.uuid4(), ticket)
-            async with asyncio.timeout(10):
-                self.websocket = await self._ring.auth.session.ws_connect(
-                    ws_uri,
-                    headers={"User-Agent": "android:com.ringapp"},
-                    ssl=self.ssl_context or True,
-                    heartbeat=20,
-                    compress=15,
-                    max_msg_size=2**20,
-                )
-
+            self.websocket = await self._connect(ws_uri)
             self.dialog_id = str(uuid.uuid4())
             offer_msg = {
                 "method": "live_view",
@@ -182,6 +173,27 @@ class RingWebRtcStream:
             exmsg = "Error generating RTC stream"
             raise RingError(exmsg, ex) from ex
 
+    async def _connect(self, ws_uri: str) -> ClientWebSocketResponse:
+        if not self.is_alive:
+            msg = "RTC stream closed before connection"
+            raise RingError(msg)
+        async with asyncio.timeout(10):
+            websocket = await self._ring.auth.session.ws_connect(
+                ws_uri,
+                headers={"User-Agent": "android:com.ringapp"},
+                ssl=self.ssl_context or True,
+                heartbeat=20,
+                compress=15,
+                max_msg_size=2**20,
+            )
+
+        if not self.is_alive:
+            await websocket.close()
+            msg = "RTC stream closed during connection"
+            raise RingError(msg)
+
+        return websocket
+
     async def _activate(self) -> None:
         if TYPE_CHECKING:
             assert self.websocket
@@ -197,7 +209,8 @@ class RingWebRtcStream:
         async with asyncio_timeout(10):
             await self._offered_event.wait()
 
-        assert self.websocket  # noqa: S101
+        if not self.is_alive or self.websocket is None:
+            return
 
         body = {
             "doorbot_id": self.device_api_id,
@@ -369,11 +382,13 @@ class RingWebRtcStream:
 
     async def _close(self, *, closed_by_self: bool) -> None:
         """Close the stream."""
+        self.is_alive = False
+        self._offered_event.set()
+        self._sdp_answer_event.set()
         self.session_id = None
         if closed_by_self and (close_cb := self._on_close_callback):
             self._on_close_callback = None
             await close_cb()
-        self.is_alive = False
         if ping_task := self.ping_task:
             self.ping_task = None
             if not ping_task.done():
@@ -410,7 +425,11 @@ class RingWebRtcStream:
             else:
                 _LOGGER.debug("Received notification: %s", message)
         elif method == "session_created":
-            self.session_id = message["body"]["session_id"]
+            body = message.get("body") or {}
+            if not (session_id := body.get("session_id")):
+                _LOGGER.warning("Ignoring session_created message without session_id")
+                return
+            self.session_id = session_id
             if TYPE_CHECKING:
                 assert self.session_id
             _LOGGER.debug(

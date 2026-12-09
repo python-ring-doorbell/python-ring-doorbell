@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from unittest.mock import MagicMock
 
 import pytest
 from aiohttp import ClientSession, web
@@ -92,3 +93,28 @@ async def test_live_view_signaling(mocker):
         with pytest.raises(RingError, match="Error generating RTC stream"):
             await stream.generate("offer")
         assert not session.closed
+
+
+async def test_session_created_without_session_id_is_ignored(caplog):
+    """Test malformed session-created messages do not break the stream."""
+    stream = RingWebRtcStream(MagicMock(), 123)
+
+    await stream.handle_message('{"method":"session_created","body":{}}')
+
+    assert stream.session_id is None
+    assert "without session_id" in caplog.text
+    await stream.handle_message(
+        '{"method":"session_created","body":{"session_id":"active"}}'
+    )
+    assert stream.session_id == "active"
+
+
+async def test_close_from_reader_does_not_await_itself():
+    """Test closing from the reader task does not await the same task."""
+    stream = RingWebRtcStream(MagicMock(), 123)
+    stream.read_task = asyncio.current_task()
+
+    await stream._close(closed_by_self=False)
+
+    assert stream.read_task is None
+    assert stream.is_alive is False

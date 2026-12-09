@@ -7,10 +7,11 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from async_timeout import timeout as asyncio_timeout
-from firebase_messaging import FcmRegisterConfig
+from firebase_messaging import FcmPushClientRunState, FcmRegisterConfig
 
 from ring_doorbell.const import (
     API_URI,
@@ -47,6 +48,8 @@ CredentialsUpdatedCallable = Callable[[dict[str, Any]], None]
 class RingEventListener:
     """Class to connect to firebase cloud messaging."""
 
+    RECEIVER_CHECK_INTERVAL = 60
+    SESSION_REFRESH_RETRY_INTERVAL = 300
     SESSION_REFRESH_INTERVAL = 60 * 60 * 12
 
     def __init__(
@@ -65,13 +68,16 @@ class RingEventListener:
 
         self._callbacks: dict[int, OnNotificationCallable] = {}
         self.subscribed = False
-        self.started = False
+        self._started = False
         self._device_model = self._ring.auth.get_device_model()
 
         self._credentials = credentials
         self._credentials_updated_callback = credentials_updated_callback
 
         self._receiver: RingFcmPushClient | None = None
+        self._receiver_start_called = False
+        self._lifecycle_lock = asyncio.Lock()
+        self._default_callback_id: int | None = None
         self._config: RingEventListenerConfig = (
             config or RingEventListenerConfig.default_config()
         )
@@ -83,6 +89,11 @@ class RingEventListener:
         self.fcm_token: str | None = None
 
         self._seen_events: set[RingEventKey] = set()
+
+    @property
+    def started(self) -> bool:
+        """Return whether the push receiver is logged in and listening."""
+        return bool(self._started and self._receiver and self._receiver.is_started())
 
     def _credentials_updated_cb(self, creds: dict[str, Any]) -> None:
         self._credentials = creds
@@ -138,8 +149,11 @@ class RingEventListener:
 
     def remove_notification_callback(self, subscription_id: int) -> None:
         """Remove a notification callback by id."""
-        if subscription_id == 1:
-            msg = "Cannot remove the default callback for ring-doorbell with value 1"
+        if subscription_id == self._default_callback_id:
+            msg = (
+                "Cannot remove the default callback for ring-doorbell with value "
+                f"{subscription_id}"
+            )
             raise RingError(msg)
 
         if subscription_id not in self._callbacks:
@@ -150,17 +164,34 @@ class RingEventListener:
 
     async def stop(self) -> None:
         """Stop the listener."""
-        self.started = False
+        async with self._lifecycle_lock:
+            if task := self.session_refresh_task:
+                self.session_refresh_task = None
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            await self._stop_locked(clear_callbacks=True)
 
-        if self._receiver:
-            await self._receiver.stop()
+    async def _stop_locked(self, *, clear_callbacks: bool) -> None:
+        """Stop the listener while holding the lifecycle lock."""
+        self._started = False
+        receiver = self._receiver
+        self._receiver = None
 
-        refresh_task = self.session_refresh_task
-        self.session_refresh_task = None
-        if refresh_task and not refresh_task.done():
-            refresh_task.cancel()
+        try:
+            if receiver and self._receiver_start_called:
+                await receiver.stop()
+        finally:
+            self._receiver_start_called = False
 
-        self._callbacks = {}
+            if self._default_callback_id is not None:
+                self._callbacks.pop(self._default_callback_id, None)
+                self._default_callback_id = None
+            if clear_callbacks:
+                self._callbacks = {}
+
+            self.subscribed = False
+            self.fcm_token = None
 
     async def start(
         self,
@@ -168,56 +199,117 @@ class RingEventListener:
         timeout: int = 10,
     ) -> bool:
         """Start the listener."""
+        async with self._lifecycle_lock:
+            return await self._start_locked(timeout)
+
+    async def _start_locked(self, timeout: int) -> bool:
+        """Start the listener while holding the lifecycle lock."""
         _logger.debug("Starting event listener")
-        if not self._receiver:
-            fcm_config = FcmRegisterConfig(
-                FCM_PROJECT_ID, FCM_APP_ID, FCM_API_KEY, FCM_RING_SENDER_ID
-            )
-            self._receiver = RingFcmPushClient(
-                self._on_notification,
-                fcm_config,
-                self._credentials,
-                self._credentials_updated_cb,
-                config=self._config,
-                http_client_session=self._ring.auth.session,
-            )
-        self.fcm_token = await self._receiver.checkin_or_register()
-        if not self.fcm_token:
-            _logger.error(
-                "Ring listener unable to check in to fcm, " "event listener not started"
-            )
+        if self.started:
+            return True
+
+        if self._receiver:
+            await self._stop_locked(clear_callbacks=False)
+
+        receiver = self._create_receiver()
+        if not await self._checkin_and_subscribe(receiver):
             return False
 
-        if not self.subscribed:
-            await self.add_subscription_to_ring(self.fcm_token)
-        if self.subscribed:
-            self.add_notification_callback(self._ring._add_event_to_dings_data)  # noqa: SLF001
-
+        # Consumers may read active_alerts() inside their callback.
+        self._default_callback_id = self._subscription_counter
+        self._subscription_counter += 1
+        self._callbacks = {
+            self._default_callback_id: self._ring._add_event_to_dings_data,  # noqa: SLF001
+            **self._callbacks,
+        }
+        try:
             async with asyncio_timeout(timeout):
-                await self._receiver.start()
-            self.started = True
+                self._receiver_start_called = True
+                await receiver.start()
+                while not receiver.is_started():  # noqa: ASYNC110
+                    await asyncio.sleep(0.05)
+        except BaseException:
+            await self._stop_locked(clear_callbacks=False)
+            raise
+
+        self._started = True
+        if self.session_refresh_task is None:
             self.session_refresh_task = asyncio.create_task(
-                self._periodic_session_refresh()
+                self._periodic_session_refresh(timeout)
             )
-            _logger.debug("Started event listener")
+        _logger.debug("Started event listener")
         return self.started
 
-    async def _periodic_session_refresh(self) -> None:
-        while self.started:
-            now = time.monotonic()
-            if TYPE_CHECKING:
-                assert self._ring.session_refresh_time
-                assert self.fcm_token
-            since_refresh = now - self._ring.session_refresh_time
+    def _create_receiver(self) -> RingFcmPushClient:
+        """Create the FCM receiver for this listener."""
+        fcm_config = FcmRegisterConfig(
+            FCM_PROJECT_ID, FCM_APP_ID, FCM_API_KEY, FCM_RING_SENDER_ID
+        )
+        self._receiver = RingFcmPushClient(
+            self._on_notification,
+            fcm_config,
+            self._credentials,
+            self._credentials_updated_cb,
+            config=self._config,
+            http_client_session=self._ring.auth.session,
+        )
+        return self._receiver
 
-            if since_refresh > self.SESSION_REFRESH_INTERVAL:
-                _logger.debug("Refreshing ring session")
-                await self._ring.async_create_session()
+    async def _checkin_and_subscribe(self, receiver: RingFcmPushClient) -> bool:
+        """Register the FCM client and subscribe its token with Ring."""
+        try:
+            self.fcm_token = await receiver.checkin_or_register()
+        except BaseException:
+            await self._stop_locked(clear_callbacks=False)
+            raise
+        if not self.fcm_token:
+            _logger.error(
+                "Ring listener unable to check in to fcm, event listener not started"
+            )
+            await self._stop_locked(clear_callbacks=False)
+            return False
+
+        try:
+            if not self.subscribed:
                 await self.add_subscription_to_ring(self.fcm_token)
-                break
+        except BaseException:
+            await self._stop_locked(clear_callbacks=False)
+            raise
+        if not self.subscribed:
+            await self._stop_locked(clear_callbacks=False)
+            return False
+        return True
 
-            sleep_for = 1 + time.monotonic() - self._ring.session_refresh_time
-            await asyncio.sleep(sleep_for)
+    async def _periodic_session_refresh(self, timeout: int) -> None:
+        while True:
+            await asyncio.sleep(self.RECEIVER_CHECK_INTERVAL)
+            try:
+                async with self._lifecycle_lock:
+                    await self._maintain_receiver(timeout)
+            except Exception:
+                _logger.exception("Error maintaining Ring push notifications")
+                await asyncio.sleep(self.SESSION_REFRESH_RETRY_INTERVAL)
+
+    async def _maintain_receiver(self, timeout: int) -> None:
+        # FCM handles transient reconnects itself. Restart after it gives up.
+        if self._receiver is None or self._receiver.run_state in (
+            FcmPushClientRunState.STOPPING,
+            FcmPushClientRunState.STOPPED,
+        ):
+            await self._start_locked(timeout)
+            return
+        refreshed = self._ring.session_refresh_time
+        if (
+            refreshed is None
+            or time.monotonic() - refreshed >= self.SESSION_REFRESH_INTERVAL
+        ):
+            await self._ring.async_create_session()
+            self.subscribed = False
+        if not self.subscribed and self.fcm_token:
+            await self.add_subscription_to_ring(self.fcm_token)
+            if not self.subscribed:
+                msg = "Ring refused the push notification subscription"
+                raise RingError(msg)
 
     def _get_ding_event(self, gcm_data: dict[str, Any]) -> RingEvent:
         ding = gcm_data["ding"]
@@ -267,10 +359,7 @@ class RingEventListener:
         )
 
     def _check_is_update(self, ring_event: RingEvent) -> None:
-        """Battery doorbells send two events.
-
-        First without an image and the second with an image.
-        """
+        """Mark repeated event keys as updates, including delayed descriptions."""
         now = time.time()
         seen_events = {
             key
@@ -290,12 +379,16 @@ class RingEventListener:
         persistent_id: str,  # noqa: ARG002
         obj: Any | None = None,  # noqa: ARG002
     ) -> None:
-        msg_data = notification["data"]
-        if "gcmData" in msg_data:
-            gcm_data = json.loads(notification["data"]["gcmData"])
-            ring_event = self._get_legacy_ring_event(gcm_data)
-        else:
-            ring_event = self._get_ring_event(msg_data)
+        try:
+            msg_data = notification["data"]
+            if "gcmData" in msg_data:
+                gcm_data = json.loads(notification["data"]["gcmData"])
+                ring_event = self._get_legacy_ring_event(gcm_data)
+            else:
+                ring_event = self._get_ring_event(msg_data)
+        except (KeyError, IndexError, ValueError, TypeError, AttributeError):
+            _logger.warning("Unable to parse Ring push notification")
+            return
 
         if ring_event:
             self._check_is_update(ring_event)
@@ -342,6 +435,13 @@ class RingEventListener:
             now=create_seconds,
             expires_in=DEFAULT_LISTEN_EVENT_EXPIRES_IN,
             state=ding["subtype"],
+            detection_type=ding.get("detection_type"),
+            description_provider=event.get("description_provider"),
+            description=(
+                android_config.get("body")
+                if event.get("description_provider") == "llm"
+                else None
+            ),
         )
 
     def _get_legacy_ring_event(self, gcm_data: dict) -> RingEvent | None:

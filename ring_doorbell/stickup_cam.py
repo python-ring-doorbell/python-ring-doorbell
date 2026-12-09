@@ -7,6 +7,7 @@ import logging
 from typing import ClassVar
 
 from ring_doorbell.const import (
+    ELITE_CAM_140_KINDS,
     ELITE_CAM_360_KINDS,
     FLOODLIGHT_CAM_2K_KINDS,
     FLOODLIGHT_CAM_KINDS,
@@ -23,9 +24,11 @@ from ring_doorbell.const import (
     MSG_VOL_OUTBOUND,
     OUTDOOR_CAM_2K_KINDS,
     OUTDOOR_CAM_PLUS_KINDS,
+    OUTDOOR_CAM_PRO_KINDS,
     SIREN_DURATION_MAX,
     SIREN_DURATION_MIN,
     SIREN_ENDPOINT,
+    SPOTLIGHT_CAM_4K_PRO_KINDS,
     SPOTLIGHT_CAM_BATTERY_KINDS,
     SPOTLIGHT_CAM_PLUS_KINDS,
     SPOTLIGHT_CAM_PRO_KINDS,
@@ -93,6 +96,8 @@ class RingStickUpCam(RingDoorBell):
             )
         if self.kind in SPOTLIGHT_CAM_PLUS_KINDS:
             return "Spotlight Cam Plus"
+        if self.kind in SPOTLIGHT_CAM_4K_PRO_KINDS:
+            return "Spotlight Cam 4K Pro"
         if self.kind in SPOTLIGHT_CAM_PRO_KINDS:
             return "Spotlight Cam Pro"
         if self.kind in STICKUP_CAM_KINDS:
@@ -103,6 +108,10 @@ class RingStickUpCam(RingDoorBell):
             return "Stick Up Cam Wired"
         if self.kind in STICKUP_CAM_GEN3_KINDS:
             return "Stick Up Cam (3rd Gen)"
+        if self.kind in ELITE_CAM_140_KINDS:
+            return "Elite 140 4K"
+        if self.kind in OUTDOOR_CAM_PRO_KINDS:
+            return "Outdoor Cam Pro"
         if self.kind in ELITE_CAM_360_KINDS:
             return "Elite 360 4K"
         _LOGGER.error("Unknown kind: %s", self.kind)
@@ -140,6 +149,7 @@ class RingStickUpCam(RingDoorBell):
                 + SPOTLIGHT_CAM_BATTERY_KINDS
                 + SPOTLIGHT_CAM_WIRED_KINDS
                 + SPOTLIGHT_CAM_PLUS_KINDS
+                + SPOTLIGHT_CAM_4K_PRO_KINDS
                 + SPOTLIGHT_CAM_PRO_KINDS
             )
         if capability == RingCapability.SIREN:
@@ -159,10 +169,13 @@ class RingStickUpCam(RingDoorBell):
                 + SPOTLIGHT_CAM_BATTERY_KINDS
                 + SPOTLIGHT_CAM_WIRED_KINDS
                 + SPOTLIGHT_CAM_PLUS_KINDS
+                + SPOTLIGHT_CAM_4K_PRO_KINDS
                 + SPOTLIGHT_CAM_PRO_KINDS
                 + STICKUP_CAM_BATTERY_KINDS
                 + STICKUP_CAM_ELITE_KINDS
                 + STICKUP_CAM_GEN3_KINDS
+                + ELITE_CAM_140_KINDS
+                + OUTDOOR_CAM_PRO_KINDS
                 + ELITE_CAM_360_KINDS
             )
         if capability in [RingCapability.MOTION_DETECTION, RingCapability.VIDEO]:
@@ -182,11 +195,14 @@ class RingStickUpCam(RingDoorBell):
                 + SPOTLIGHT_CAM_BATTERY_KINDS
                 + SPOTLIGHT_CAM_WIRED_KINDS
                 + SPOTLIGHT_CAM_PLUS_KINDS
+                + SPOTLIGHT_CAM_4K_PRO_KINDS
                 + SPOTLIGHT_CAM_PRO_KINDS
                 + STICKUP_CAM_KINDS
                 + STICKUP_CAM_BATTERY_KINDS
                 + STICKUP_CAM_ELITE_KINDS
                 + STICKUP_CAM_GEN3_KINDS
+                + ELITE_CAM_140_KINDS
+                + OUTDOOR_CAM_PRO_KINDS
                 + ELITE_CAM_360_KINDS
             )
         return False

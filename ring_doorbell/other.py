@@ -28,11 +28,12 @@ from ring_doorbell.const import (
 )
 from ring_doorbell.exceptions import RingError
 from ring_doorbell.generic import RingGeneric
+from ring_doorbell.videodevice import RingVideoDevice
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class RingOther(RingGeneric):
+class RingOther(RingVideoDevice):
     """Implementation for Ring Intercom."""
 
     if TYPE_CHECKING:
@@ -69,6 +70,8 @@ class RingOther(RingGeneric):
             if isinstance(capability, RingCapability)
             else RingCapability.from_name(capability)
         )
+        if capability == RingCapability.VIDEO:
+            return self.kind == "intercom_handset_video"
         if capability in [
             RingCapability.OPEN,
             RingCapability.HISTORY,
