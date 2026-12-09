@@ -179,6 +179,11 @@ Event Listener
     event_listener.add_notification_callback(_event_handler(ring).on_event)
     await event_listener.start()
 
+The listener's ``started`` property reports the receiver's current connection
+state. After a successful start, the listener can reconnect in the background.
+Always await ``event_listener.stop()`` during shutdown, including when the
+receiver is disconnected.
+
 Native event metadata
 ~~~~~~~~~~~~~~~~~~~~~
 

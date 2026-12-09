@@ -425,7 +425,11 @@ class RingWebRtcStream:
             else:
                 _LOGGER.debug("Received notification: %s", message)
         elif method == "session_created":
-            self.session_id = message["body"]["session_id"]
+            body = message.get("body") or {}
+            if not (session_id := body.get("session_id")):
+                _LOGGER.warning("Ignoring session_created message without session_id")
+                return
+            self.session_id = session_id
             if TYPE_CHECKING:
                 assert self.session_id
             _LOGGER.debug(

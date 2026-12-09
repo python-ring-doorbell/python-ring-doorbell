@@ -189,7 +189,6 @@ class RingEventListener:
                 self._default_callback_id = None
             if clear_callbacks:
                 self._callbacks = {}
-                self._subscription_counter = 1
 
             self.subscribed = False
             self.fcm_token = None

@@ -430,3 +430,14 @@ async def test_invalid_push_does_not_interrupt_next_message(ring, mocker, caplog
     assert "private invalid JSON" not in caplog.text
     listener._on_notification(load_alert_v1("doorbot_ding", 123456781), "good")
     callback.assert_called_once()
+
+
+async def test_callback_ids_survive_explicit_restart(ring):
+    listener = RingEventListener(ring)
+    old_id = listener.add_notification_callback(lambda _: None)
+    await listener.start()
+    await listener.stop()
+    new_id = listener.add_notification_callback(lambda _: None)
+    assert new_id != old_id
+    with pytest.raises(RingError, match="not a valid callback id"):
+        listener.remove_notification_callback(old_id)
