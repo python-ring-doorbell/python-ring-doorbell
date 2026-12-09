@@ -653,9 +653,15 @@ def test_camera_model_capabilities(ring, group, kind, model, battery, light):
     assert device.has_capability("light") is light
     assert device.has_capability("video")
     assert device.has_capability("motion_detection")
+    if group == "doorbots":
+        assert device.has_capability("ding")
+        assert not device.has_capability("pre_roll")
+    else:
+        assert device.has_capability("siren")
 
 
 def test_second_generation_chime(ring):
     device = ring.devices()["chimes"][0]
     device._attrs["kind"] = "chime_v4"
     assert device.model == "Chime (2nd Gen)"
+    assert device.has_capability("volume")

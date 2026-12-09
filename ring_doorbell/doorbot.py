@@ -141,7 +141,6 @@ class RingDoorBell(RingVideoDevice):
                 DOORBELL_3_PLUS_KINDS
                 + DOORBELL_WIRED_PLUS_2_KINDS
                 + DOORBELL_PRO_4K_WIRED_KINDS
-                + DOORBELL_PRO_4K_BATTERY_KINDS
                 + DOORBELL_BATTERY_PRO_KINDS
             )
         if capability == RingCapability.VOLUME:
