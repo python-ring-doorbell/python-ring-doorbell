@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from async_timeout import timeout as asyncio_timeout
-from firebase_messaging import FcmPushClient, FcmRegisterConfig
+from firebase_messaging import FcmRegisterConfig
 
 from ring_doorbell.const import (
     API_URI,
@@ -24,7 +24,6 @@ from ring_doorbell.const import (
     KIND_INTERCOM_UNLOCK,
     KIND_MOTION,
     PUSH_ACTION_DING,
-    PUSH_ACTION_INTERCOM_UNLOCK,
     PUSH_ACTION_MOTION,
     PUSH_NOTIFICATION_KINDS,
     SUBSCRIPTION_ENDPOINT,
@@ -33,6 +32,7 @@ from ring_doorbell.event import RingEvent, RingEventKey
 from ring_doorbell.exceptions import RingError
 from ring_doorbell.util import parse_datetime
 
+from .fcmclient import RingFcmPushClient
 from .listenerconfig import RingEventListenerConfig
 
 if TYPE_CHECKING:
@@ -71,7 +71,7 @@ class RingEventListener:
         self._credentials = credentials
         self._credentials_updated_callback = credentials_updated_callback
 
-        self._receiver: FcmPushClient | None = None
+        self._receiver: RingFcmPushClient | None = None
         self._config: RingEventListenerConfig = (
             config or RingEventListenerConfig.default_config()
         )
@@ -173,7 +173,7 @@ class RingEventListener:
             fcm_config = FcmRegisterConfig(
                 FCM_PROJECT_ID, FCM_APP_ID, FCM_API_KEY, FCM_RING_SENDER_ID
             )
-            self._receiver = FcmPushClient(
+            self._receiver = RingFcmPushClient(
                 self._on_notification,
                 fcm_config,
                 self._credentials,
@@ -321,25 +321,37 @@ class RingEventListener:
         event_kind = PUSH_NOTIFICATION_KINDS.get(event_category, "Unknown")
         device = data["device"]
         event = data["event"]
-        event_id = int(event["ding"]["id"])
-        created_at = event["ding"]["created_at"]
+        ding = event["ding"]
+        event_id = ding.get("id")
+        if event_id is None:
+            event_id = event.get("eventito", {}).get("timestamp")
+        if event_id is None:
+            _logger.debug(
+                "Unexpected Ring event without an id. Full message is:\n%s",
+                json.dumps(msg_data),
+            )
+            return None
+        created_at = ding["created_at"]
         create_seconds = parse_datetime(created_at).timestamp()
         return RingEvent(
-            event_id,
+            int(event_id),
             device["id"],
             device_name=device.get("name"),
             device_kind=device.get("kind"),
             kind=event_kind,
             now=create_seconds,
             expires_in=DEFAULT_LISTEN_EVENT_EXPIRES_IN,
-            state=event["ding"]["subtype"],
+            state=ding["subtype"],
         )
 
     def _get_legacy_ring_event(self, gcm_data: dict) -> RingEvent | None:
         re: RingEvent | None = None
         if "ding" in gcm_data:
             re = self._get_ding_event(gcm_data)
-        elif gcm_data.get("action") == PUSH_ACTION_INTERCOM_UNLOCK:
+        elif (
+            PUSH_NOTIFICATION_KINDS.get(gcm_data.get("action", ""))
+            == KIND_INTERCOM_UNLOCK
+        ):
             re = self._get_intercom_unlock_event(gcm_data)
         elif "community_alert" not in gcm_data:
             _logger.debug(
