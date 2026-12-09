@@ -27,6 +27,7 @@ from ring_doorbell.const import (
     DOORBELL_GEN2_KINDS,
     DOORBELL_KINDS,
     DOORBELL_PRO_2_KINDS,
+    DOORBELL_PRO_4K_WIRED_KINDS,
     DOORBELL_PRO_KINDS,
     DOORBELL_VOL_MAX,
     DOORBELL_VOL_MIN,
@@ -96,6 +97,8 @@ class RingDoorBell(RingGeneric):
             return "Doorbell 4"
         if self.kind in DOORBELL_PRO_KINDS:
             return "Doorbell Pro"
+        if self.kind in DOORBELL_PRO_4K_WIRED_KINDS:
+            return "Wired Doorbell 4K Pro"
         if self.kind in DOORBELL_PRO_2_KINDS:
             return "Doorbell Pro 2"
         if self.kind in DOORBELL_ELITE_KINDS:
@@ -139,6 +142,7 @@ class RingDoorBell(RingGeneric):
             return self.kind in (
                 DOORBELL_3_PLUS_KINDS
                 + DOORBELL_WIRED_PLUS_2_KINDS
+                + DOORBELL_PRO_4K_WIRED_KINDS
                 + DOORBELL_BATTERY_PRO_KINDS
             )
         if capability == RingCapability.VOLUME:
@@ -157,6 +161,7 @@ class RingDoorBell(RingGeneric):
                 + DOORBELL_3_PLUS_KINDS
                 + DOORBELL_4_KINDS
                 + DOORBELL_PRO_KINDS
+                + DOORBELL_PRO_4K_WIRED_KINDS
                 + DOORBELL_PRO_2_KINDS
                 + DOORBELL_WIRED_KINDS
                 + DOORBELL_WIRED_PLUS_2_KINDS
