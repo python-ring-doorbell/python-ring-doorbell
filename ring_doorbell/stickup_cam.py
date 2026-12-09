@@ -19,6 +19,7 @@ from ring_doorbell.const import (
     LIGHTS_ENDPOINT,
     MSG_ALLOWED_VALUES,
     MSG_VOL_OUTBOUND,
+    OUTDOOR_CAM_2K_KINDS,
     OUTDOOR_CAM_PLUS_KINDS,
     SIREN_DURATION_MAX,
     SIREN_DURATION_MIN,
@@ -42,8 +43,8 @@ _LOGGER = logging.getLogger(__name__)
 class RingStickUpCam(RingDoorBell):
     """Implementation for RingStickUpCam."""
 
-    def _outdoor_cam_plus_has_battery(self) -> bool:
-        """Return if an Outdoor Cam Plus reports a battery."""
+    def _outdoor_cam_has_battery(self) -> bool:
+        """Return if an outdoor camera reports a battery."""
         if "battery_present" in self._attrs.get("health", {}):
             return bool(self._attrs["health"]["battery_present"])
         return self.battery_life is not None
@@ -74,6 +75,8 @@ class RingStickUpCam(RingDoorBell):
             return "Indoor Cam Plus"
         if self.kind in INDOOR_CAM_PTZ_KINDS:
             return "Pan-Tilt Indoor Cam"
+        if self.kind in OUTDOOR_CAM_2K_KINDS:
+            return "Outdoor Cam 2K"
         if self.kind in OUTDOOR_CAM_PLUS_KINDS:
             return "Outdoor Cam Plus"
         if self.kind in SPOTLIGHT_CAM_BATTERY_KINDS:
@@ -110,8 +113,8 @@ class RingStickUpCam(RingDoorBell):
             return True
         if capability == RingCapability.BATTERY:
             return (
-                self.kind in OUTDOOR_CAM_PLUS_KINDS
-                and self._outdoor_cam_plus_has_battery()
+                self.kind in (OUTDOOR_CAM_2K_KINDS + OUTDOOR_CAM_PLUS_KINDS)
+                and self._outdoor_cam_has_battery()
             ) or (
                 self.kind
                 in (
@@ -144,6 +147,7 @@ class RingStickUpCam(RingDoorBell):
                 + INDOOR_CAM_GEN2_KINDS
                 + INDOOR_CAM_PTZ_KINDS
                 + INDOOR_CAM_PLUS_KINDS
+                + OUTDOOR_CAM_2K_KINDS
                 + OUTDOOR_CAM_PLUS_KINDS
                 + SPOTLIGHT_CAM_BATTERY_KINDS
                 + SPOTLIGHT_CAM_WIRED_KINDS
@@ -164,6 +168,7 @@ class RingStickUpCam(RingDoorBell):
                 + INDOOR_CAM_GEN2_KINDS
                 + INDOOR_CAM_PTZ_KINDS
                 + INDOOR_CAM_PLUS_KINDS
+                + OUTDOOR_CAM_2K_KINDS
                 + OUTDOOR_CAM_PLUS_KINDS
                 + SPOTLIGHT_CAM_BATTERY_KINDS
                 + SPOTLIGHT_CAM_WIRED_KINDS
