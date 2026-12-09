@@ -13,13 +13,13 @@ import re
 import ssl
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from json import dumps as json_dumps
 from json import loads as json_loads
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from async_timeout import timeout as asyncio_timeout
-from typing_extensions import TypeAlias
 from websockets.asyncio.client import connect
 
 from ring_doorbell.const import (

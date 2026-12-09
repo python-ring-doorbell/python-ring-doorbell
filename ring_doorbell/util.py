@@ -8,7 +8,7 @@ import logging
 from contextlib import suppress
 from functools import update_wrapper
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 from warnings import warn
 
 from typing_extensions import ParamSpec, TypeVar
@@ -16,7 +16,7 @@ from typing_extensions import ParamSpec, TypeVar
 from ring_doorbell.exceptions import RingError
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Callable, Coroutine
 
     from .auth import Auth
     from .generic import RingGeneric
@@ -49,13 +49,13 @@ def parse_datetime(datetime_str: str) -> datetime.datetime:
         format_str = "%Y-%m-%dT%H:%M:%SZ"
     try:
         res = datetime.datetime.strptime(datetime_str, format_str).replace(
-            tzinfo=datetime.timezone.utc
+            tzinfo=datetime.UTC
         )
     except ValueError:
         _logger.exception(
             "Unable to parse datetime string %s, defaulting to now time", datetime_str
         )
-        res = datetime.datetime.now(datetime.timezone.utc)
+        res = datetime.datetime.now(datetime.UTC)
     return res
 
 
