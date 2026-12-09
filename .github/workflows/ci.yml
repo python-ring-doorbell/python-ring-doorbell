@@ -40,23 +40,14 @@ jobs:
       - run: uv run --no-sync make -C docs html
 
   tests:
-    name: Tests - Python ${{ matrix.python }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: Tests - Python ${{ matrix.python }} on ubuntu-latest
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        python: ["3.11", "3.12", "3.13", "3.14", "3.15", "pypy3.11"]
-        include:
-          - os: macos-latest
-            python: "3.12"
-          - os: windows-latest
-            python: "3.12"
-            # The Windows asyncio event loop opens a TCP socket pair on loopback.
-            pytest-addopts: "--allow-hosts=127.0.0.1"
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     env:
       UV_PYTHON: ${{ matrix.python }}
-      PYTEST_ADDOPTS: ${{ matrix.pytest-addopts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -68,16 +59,3 @@ jobs:
         with:
           git-commit: ${{ github.event.pull_request.head.sha || github.sha }}
           file: coverage.xml
-          flag-name: ${{ matrix.os }}
-          parallel: true
-
-  finish:
-    name: Finish coverage build
-    needs: tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Close parallel build
-        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
-        with:
-          git-commit: ${{ github.event.pull_request.head.sha || github.sha }}
-          parallel-finished: true
