@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.10.0](https://github.com/python-ring-doorbell/python-ring-doorbell/compare/0.9.14...0.10.0) (2026-12-09)
+
+### Doorbells
+
+Recognize the Battery Doorbell Pro, Wired Doorbell 4K Pro, Wired Doorbell Plus (2nd Gen), and additional wired and battery doorbells. Home Assistant can use their reported ding, motion, and video capabilities.
+
+### Cameras
+
+Add the Floodlight Cam 2K, Floodlight Cam 4K Pro, Indoor Cam Plus, Indoor Cam 4K, Elite 360 4K, Outdoor Cam Plus, and Outdoor Cam 2K. The outdoor cameras report battery capability according to their power state.
+
+### Camera snapshots
+
+Use `async_take_snapshot()` to request a new frame or set its maximum age and wait time. The older `async_get_snapshot()` method remains available.
+
+### Python and dependencies
+
+Python 3.11 or later is required. Applications on older Python versions can keep using 0.9.14. Live View now uses the existing aiohttp session. The library no longer requires websockets and accepts OAuthlib 4.
+
+### Bug fixes
+
+- Handle unknown in-home chime types without interrupting device setup.
+- Close Live View cleanly when Ring ends a session.
+- Report legacy doorbell presses and intercom unlocks initiated on the device.
+- Use Ring’s event timestamp when a motion notification lacks a ding ID.
+- Keep the push listener running after VAPID-signed or unreadable notifications.
+
 ## [0.9.14](https://github.com/python-ring-doorbell/python-ring-doorbell/tree/0.9.14) (2026-02-27)
 
 [Full Changelog](https://github.com/python-ring-doorbell/python-ring-doorbell/compare/0.9.13...0.9.14)
