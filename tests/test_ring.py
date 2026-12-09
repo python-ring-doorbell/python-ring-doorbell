@@ -1,6 +1,7 @@
 """The tests for the Ring platform."""
 
 import asyncio
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -9,7 +10,7 @@ from ring_doorbell import Auth, Ring, RingError
 from ring_doorbell.const import MSG_EXISTING_TYPE, USER_AGENT
 from ring_doorbell.util import parse_datetime
 
-from .conftest import json_request_kwargs, load_fixture_as_dict
+from .conftest import json_request_kwargs, load_fixture_as_dict, nojson_request_kwargs
 
 
 def test_basic_attributes(ring):
@@ -286,6 +287,71 @@ async def test_stickup_cam_controls(ring, aioresponses_mock):
     aioresponses_mock.assert_called_with(
         url="https://api.ring.com/clients_api/doorbots/987652/siren_on",
         method="PUT",
+        **kwargs,
+    )
+
+
+async def test_doorbot_snapshot(ring, aioresponses_mock, freezer):
+    dev = ring.devices()["doorbots"][0]
+    kwargs = nojson_request_kwargs()
+
+    freezer.move_to("2026-01-01 00:00:01.375")
+    pattern = re.compile(r"^https://app-snaps.ring.com.*$")
+    aioresponses_mock.get(
+        pattern,
+        content_type="image/jpeg",
+    )
+
+    # defaults - max_age:30, max_wait:10
+    params = {
+        "after-ms": 1767225571375,
+        "max-wait-ms": 10_000,
+        "extras": "force",
+    }
+    kwargs["params"] = params
+    kwargs["timeout"] = 11
+
+    snapshot = await dev.async_take_snapshot()
+    aioresponses_mock.assert_called_with(
+        url="https://app-snaps.ring.com/snapshots/next/987652",
+        method="GET",
+        **kwargs,
+    )
+    assert isinstance(snapshot, bytes)
+
+    # custom values - max_age:0, max_wait:1
+    aioresponses_mock.get(
+        pattern,
+        content_type="image/jpeg",
+    )
+
+    params = {
+        "after-ms": 1767225601375,
+        "max-wait-ms": 1_000,
+        "extras": "force",
+    }
+    kwargs["params"] = params
+    kwargs["timeout"] = 2
+
+    snapshot = await dev.async_take_snapshot(max_age=0, max_wait=1)
+    aioresponses_mock.assert_called_with(
+        url="https://app-snaps.ring.com/snapshots/next/987652",
+        method="GET",
+        **kwargs,
+    )
+    assert isinstance(snapshot, bytes)
+
+    # simulate failure, should throw
+    aioresponses_mock.get(
+        pattern,
+        status=404,
+    )
+    with pytest.raises(RingError):
+        snapshot = await dev.async_take_snapshot(max_age=0, max_wait=1)
+
+    aioresponses_mock.assert_called_with(
+        url="https://app-snaps.ring.com/snapshots/next/987652",
+        method="GET",
         **kwargs,
     )
 
