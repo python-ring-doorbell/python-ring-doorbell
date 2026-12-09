@@ -1,7 +1,7 @@
 """The tests for the Ring platform."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -205,25 +205,25 @@ async def test_motion_detection_enable(ring, aioresponses_mock):
     [
         pytest.param(
             "2012-01-15T06:01:01",
-            datetime(2012, 1, 14, 5, 5, 5, 123 * 1_000, tzinfo=timezone.utc),
+            datetime(2012, 1, 14, 5, 5, 5, 123 * 1_000, tzinfo=UTC),
             True,
             id="No timezone",
         ),
         pytest.param(
             "2012-01-15T06:01:01.12Z",
-            datetime(2012, 1, 15, 6, 1, 1, 120 * 1_000, tzinfo=timezone.utc),
+            datetime(2012, 1, 15, 6, 1, 1, 120 * 1_000, tzinfo=UTC),
             False,
             id="Millis",
         ),
         pytest.param(
             "2012-01-15T06:01:01.123456Z",
-            datetime(2012, 1, 15, 6, 1, 1, 123456, tzinfo=timezone.utc),
+            datetime(2012, 1, 15, 6, 1, 1, 123456, tzinfo=UTC),
             False,
             id="Micros",
         ),
         pytest.param(
             "2012-01-15T06:01:01Z",
-            datetime(2012, 1, 15, 6, 1, 1, 0, tzinfo=timezone.utc),
+            datetime(2012, 1, 15, 6, 1, 1, 0, tzinfo=UTC),
             False,
             id="No millis",
         ),

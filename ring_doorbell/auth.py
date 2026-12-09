@@ -4,10 +4,9 @@
 from __future__ import annotations
 
 import uuid
-from asyncio import TimeoutError
 from functools import cached_property
 from json import loads as json_loads
-from typing import TYPE_CHECKING, Any, Callable, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from aiohttp import BasicAuth, ClientError, ClientResponseError, ClientSession
 from oauthlib.common import urldecode
@@ -26,6 +25,9 @@ from ring_doorbell.exceptions import (
     RingTimeout,
 )
 from ring_doorbell.util import _DeprecatedSyncApiHandler
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class Auth:
