@@ -29,6 +29,7 @@ from ring_doorbell.const import (
     DOORBELL_GEN2_KINDS,
     DOORBELL_KINDS,
     DOORBELL_PRO_2_KINDS,
+    DOORBELL_PRO_4K_BATTERY_KINDS,
     DOORBELL_PRO_4K_WIRED_KINDS,
     DOORBELL_PRO_KINDS,
     DOORBELL_VOL_MAX,
@@ -110,6 +111,8 @@ class RingDoorBell(RingGeneric):
             return "Doorbell Wired"
         if self.kind in DOORBELL_WIRED_PLUS_2_KINDS:
             return "Wired Doorbell Plus (2nd Gen)"
+        if self.kind in DOORBELL_PRO_4K_BATTERY_KINDS:
+            return "Battery Doorbell 4K Pro"
         if self.kind in DOORBELL_BATTERY_PRO_KINDS:
             return "Battery Doorbell Pro"
         if self.kind in DOORBELL_BATTERY_KINDS:
@@ -136,6 +139,7 @@ class RingDoorBell(RingGeneric):
                 + DOORBELL_4_KINDS
                 + DOORBELL_GEN2_KINDS
                 + DOORBELL_BATTERY_KINDS
+                + DOORBELL_PRO_4K_BATTERY_KINDS
                 + DOORBELL_BATTERY_PRO_KINDS
                 + PEEPHOLE_CAM_KINDS
             )
@@ -146,6 +150,7 @@ class RingDoorBell(RingGeneric):
                 DOORBELL_3_PLUS_KINDS
                 + DOORBELL_WIRED_PLUS_2_KINDS
                 + DOORBELL_PRO_4K_WIRED_KINDS
+                + DOORBELL_PRO_4K_BATTERY_KINDS
                 + DOORBELL_BATTERY_PRO_KINDS
             )
         if capability == RingCapability.VOLUME:
@@ -169,6 +174,7 @@ class RingDoorBell(RingGeneric):
                 + DOORBELL_WIRED_KINDS
                 + DOORBELL_WIRED_PLUS_2_KINDS
                 + DOORBELL_BATTERY_KINDS
+                + DOORBELL_PRO_4K_BATTERY_KINDS
                 + DOORBELL_BATTERY_PRO_KINDS
                 + DOORBELL_GEN2_KINDS
                 + DOORBELL_ELITE_KINDS

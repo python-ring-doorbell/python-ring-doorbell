@@ -634,3 +634,28 @@ async def test_set_existing_doorbell_type_unknown(ring, aioresponses_mock):
     await dev.async_set_existing_doorbell_type_enabled(value=True)
     await dev.async_set_existing_doorbell_type_duration(5)
     assert not aioresponses_mock.requests
+
+
+@pytest.mark.parametrize(
+    ("group", "kind", "model", "battery", "light"),
+    [
+        ("stickup_cams", "cocoa_camera_v3", "Outdoor Cam Pro", False, False),
+        ("stickup_cams", "hexa_camera_2_v1", "Elite 140 4K", False, False),
+        ("stickup_cams", "cocoa_spotlight_v2", "Spotlight Cam 4K Pro", False, True),
+        ("doorbots", "cocoa_doorbell_v6", "Battery Doorbell 4K Pro", True, False),
+    ],
+)
+def test_camera_model_capabilities(ring, group, kind, model, battery, light):
+    device = ring.devices()[group][0]
+    device._attrs["kind"] = kind
+    assert device.model == model
+    assert device.has_capability("battery") is battery
+    assert device.has_capability("light") is light
+    assert device.has_capability("video")
+    assert device.has_capability("motion_detection")
+
+
+def test_second_generation_chime(ring):
+    device = ring.devices()["chimes"][0]
+    device._attrs["kind"] = "chime_v4"
+    assert device.model == "Chime (2nd Gen)"
