@@ -176,13 +176,25 @@ def test_osprey_floodlight_attributes(ring):
     assert dev.siren == 0
 
 
-def test_outdoor_cam_plus_battery_attributes(ring):
+def test_battery_doorbell_pro(ring):
+    dev = ring.devices()["doorbots"][0]
+    dev._attrs["kind"] = "cocoa_doorbell_v3"
+    assert dev.model == "Battery Doorbell Pro"
+    for capability in ("battery", "ding", "motion_detection", "video", "pre_roll"):
+        assert dev.has_capability(capability)
+
+
+@pytest.mark.parametrize(
+    ("kind", "model"),
+    [("cocoa_camera_v2", "Outdoor Cam Plus"), ("chromis_stickup", "Outdoor Cam 2K")],
+)
+def test_outdoor_cam_battery_attributes(ring, kind, model):
     dev = ring.devices()["stickup_cams"][0]
-    dev._attrs["kind"] = "cocoa_camera_v2"
+    dev._attrs["kind"] = kind
     dev._attrs["battery_life"] = 76
     dev._attrs["health"] = {"battery_present": True}
 
-    assert dev.model == "Outdoor Cam Plus"
+    assert dev.model == model
     assert dev.has_capability("battery") is True
     assert dev.has_capability("light") is False
     assert dev.has_capability("history") is True
@@ -191,13 +203,17 @@ def test_outdoor_cam_plus_battery_attributes(ring):
     assert dev.has_capability("video") is True
 
 
-def test_outdoor_cam_plus_powered_attributes(ring):
+@pytest.mark.parametrize(
+    ("kind", "model"),
+    [("cocoa_camera_v2", "Outdoor Cam Plus"), ("chromis_stickup", "Outdoor Cam 2K")],
+)
+def test_outdoor_cam_powered_attributes(ring, kind, model):
     dev = ring.devices()["stickup_cams"][0]
-    dev._attrs["kind"] = "cocoa_camera_v2"
+    dev._attrs["kind"] = kind
     dev._attrs["battery_life"] = None
     dev._attrs["health"] = {"battery_present": False}
 
-    assert dev.model == "Outdoor Cam Plus"
+    assert dev.model == model
     assert dev.has_capability("battery") is False
     assert dev.has_capability("light") is False
     assert dev.has_capability("history") is True
