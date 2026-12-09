@@ -179,7 +179,7 @@ class RingEventListener:
                 self._credentials,
                 self._credentials_updated_cb,
                 config=self._config,
-                http_client_session=self._ring.auth._session,  # noqa: SLF001
+                http_client_session=self._ring.auth.session,
             )
         self.fcm_token = await self._receiver.checkin_or_register()
         if not self.fcm_token:
