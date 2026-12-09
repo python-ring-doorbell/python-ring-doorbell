@@ -84,6 +84,27 @@ async def test_doorbell_attributes(ring):
     assert dev.wifi_signal_strength == -58
 
 
+def test_wired_doorbell_plus_2_attributes(ring):
+    dev = ring.devices()["doorbots"][0]
+    dev._attrs["kind"] = "cocoa_doorbell_v4w"
+    dev._attrs["battery_life"] = None
+    dev._attrs["external_connection"] = True
+    dev._attrs["health"] = {"ac_power": 1}
+    dev._attrs["settings"]["preroll_enabled"] = True
+    dev._attrs["settings"]["power_mode"] = "wired"
+
+    assert dev.model == "Wired Doorbell Plus (2nd Gen)"
+    assert dev.battery_life is None
+    assert dev.has_capability("battery") is False
+    assert dev.has_capability("ding") is True
+    assert dev.has_capability("history") is True
+    assert dev.has_capability("knock") is False
+    assert dev.has_capability("motion_detection") is True
+    assert dev.has_capability("pre_roll") is True
+    assert dev.has_capability("video") is True
+    assert dev.has_capability("volume") is True
+
+
 def test_shared_doorbell_attributes(ring):
     data = ring.devices()
     dev = data["authorized_doorbots"][0]
@@ -114,12 +135,25 @@ def test_battery_doorbell_kinds(ring, kind):
     assert dev.has_capability("pre_roll") is False
 
 
-def test_stickup_cam_attributes(ring):
+@pytest.mark.parametrize(
+    ("kind", "model"),
+    [
+        ("hp_cam_v1", "Floodlight Cam"),
+        ("floodlight_pro", "Floodlight Cam Pro"),
+        ("cocoa_floodlight_v2", "Floodlight Cam 4K Pro"),
+    ],
+)
+def test_stickup_cam_attributes(ring, monkeypatch, kind, model):
+    """Test the model and capabilities of wired floodlights."""
     dev = ring.devices()["stickup_cams"][0]
-    assert dev.kind == "hp_cam_v1"
-    assert dev.model == "Floodlight Cam"
+    monkeypatch.setitem(dev._attrs, "kind", kind)
+    assert dev.kind == kind
+    assert dev.model == model
     assert dev.has_capability("battery") is False
     assert dev.has_capability("light") is True
+    assert dev.has_capability("siren") is True
+    assert dev.has_capability("motion_detection") is True
+    assert dev.has_capability("video") is True
     assert dev.has_capability("history") is True
     assert dev.lights == "off"
     assert dev.siren == 0
@@ -140,6 +174,36 @@ def test_osprey_floodlight_attributes(ring):
     assert dev.has_capability("history") is True
     assert dev.lights == "off"
     assert dev.siren == 0
+
+
+def test_outdoor_cam_plus_battery_attributes(ring):
+    dev = ring.devices()["stickup_cams"][0]
+    dev._attrs["kind"] = "cocoa_camera_v2"
+    dev._attrs["battery_life"] = 76
+    dev._attrs["health"] = {"battery_present": True}
+
+    assert dev.model == "Outdoor Cam Plus"
+    assert dev.has_capability("battery") is True
+    assert dev.has_capability("light") is False
+    assert dev.has_capability("history") is True
+    assert dev.has_capability("motion_detection") is True
+    assert dev.has_capability("siren") is True
+    assert dev.has_capability("video") is True
+
+
+def test_outdoor_cam_plus_powered_attributes(ring):
+    dev = ring.devices()["stickup_cams"][0]
+    dev._attrs["kind"] = "cocoa_camera_v2"
+    dev._attrs["battery_life"] = None
+    dev._attrs["health"] = {"battery_present": False}
+
+    assert dev.model == "Outdoor Cam Plus"
+    assert dev.has_capability("battery") is False
+    assert dev.has_capability("light") is False
+    assert dev.has_capability("history") is True
+    assert dev.has_capability("motion_detection") is True
+    assert dev.has_capability("siren") is True
+    assert dev.has_capability("video") is True
 
 
 async def test_stickup_cam_controls(ring, aioresponses_mock):
