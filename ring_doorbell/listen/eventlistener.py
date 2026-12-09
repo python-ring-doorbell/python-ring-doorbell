@@ -216,9 +216,13 @@ class RingEventListener:
         if not await self._checkin_and_subscribe(receiver):
             return False
 
-        self._default_callback_id = self.add_notification_callback(
-            self._ring._add_event_to_dings_data  # noqa: SLF001
-        )
+        # Consumers may read active_alerts() inside their callback.
+        self._default_callback_id = self._subscription_counter
+        self._subscription_counter += 1
+        self._callbacks = {
+            self._default_callback_id: self._ring._add_event_to_dings_data,  # noqa: SLF001
+            **self._callbacks,
+        }
         try:
             async with asyncio_timeout(timeout):
                 self._receiver_start_called = True
@@ -289,9 +293,9 @@ class RingEventListener:
 
     async def _maintain_receiver(self, timeout: int) -> None:
         # FCM handles transient reconnects itself. Restart after it gives up.
-        if (
-            self._receiver is None
-            or self._receiver.run_state == FcmPushClientRunState.STOPPED
+        if self._receiver is None or self._receiver.run_state in (
+            FcmPushClientRunState.STOPPING,
+            FcmPushClientRunState.STOPPED,
         ):
             await self._start_locked(timeout)
             return

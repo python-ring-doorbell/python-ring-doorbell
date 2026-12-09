@@ -385,22 +385,23 @@ async def test_terminated_receiver_restarts_with_existing_callbacks(ring, mocker
     from firebase_messaging import FcmPushClientRunState
 
     listener = RingEventListener(ring)
-    callback = mocker.Mock()
-    listener.add_notification_callback(callback)
     await listener.start()
+    seen = []
+    listener.add_notification_callback(lambda _: seen.extend(ring.active_alerts()))
     old = listener._receiver
     task = listener.session_refresh_task
     try:
         old.run_state = FcmPushClientRunState.RESETTING
         await listener._maintain_receiver(10)
         assert listener._receiver is old
-        old.run_state = FcmPushClientRunState.STOPPED
+        old._terminate()
+        assert old.run_state == FcmPushClientRunState.STOPPING
         mocker.patch.object(old, "is_started", return_value=False)
         await listener._maintain_receiver(10)
         assert listener._receiver is not old
         assert listener.session_refresh_task is task
         listener._on_notification(load_alert_v1("doorbot_ding", 123456781), "new")
-        callback.assert_called_once()
+        assert any(event.kind == "ding" for event in seen)
     finally:
         await listener.stop()
 
