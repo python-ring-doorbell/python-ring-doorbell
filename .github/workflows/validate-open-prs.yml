@@ -1,0 +1,76 @@
+name: Validate reviewed PRs on Linux
+'on':
+  push:
+    branches:
+    - validate-ring-prs
+permissions:
+  contents: read
+jobs:
+  validate:
+    name: Validate PR ${{ matrix.number }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+        - number: 576
+          head: 98de8da85c84f88f336ba60225449fb9988c2539
+        - number: 575
+          head: c03a3981339906dec418f8e010d1221108e81276
+        - number: 571
+          head: cd3632cb1ef9a22ddf308ab16a5ce56a06159bf0
+        - number: 570
+          head: 31cbc156547fd72ce69bb83bdb8bc63f830d298a
+        - number: 567
+          head: 843096a0a6f62519507f414b750507e71ccb2df6
+        - number: 566
+          head: 295775a858b4045fd2b2e8ef0b0c7e5074db60ab
+        - number: 557
+          head: 1a93ee3d755f70c27a4dbd6ac3998f3c54a64b12
+        - number: 539
+          head: 15b07f07164163d2002747e9e3d8f2541f71245e
+        - number: 538
+          head: f1faf132388a722aefb2b109930bf4217e9124ca
+        - number: 536
+          head: ae4382994a253966bcaf91bc11b8f378ec6a4459
+        - number: 534
+          head: 5a90d501ec88a01d0139221c07e379f299130b2d
+        - number: 531
+          head: fc864299ffacf2a4b1fd40718069f7f3d3b0494d
+    env:
+      UV_PYTHON: '3.12'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 387bfe644decf4abc7f7de0544c1bdccc35801db
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Merge the reviewed head with master
+      env:
+        PR_NUMBER: ${{ matrix.number }}
+        PR_HEAD: ${{ matrix.head }}
+      run: 'git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+
+        test "$(git rev-parse FETCH_HEAD)" = "$PR_HEAD"
+
+        git -c user.name="Local verification" -c user.email=ci@localhost merge --no-ff --no-edit FETCH_HEAD
+
+        git rev-parse "HEAD^{tree}"'
+      id: merge
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      with:
+        version: 0.13.13
+        enable-cache: false
+    - name: Lint and build docs
+      run: 'uv sync --locked --all-extras
+
+        uv run --no-sync pre-commit run --all-files
+
+        uv run --no-sync make -C docs html'
+    - name: Test supported CPython versions
+      if: '!cancelled() && steps.merge.outcome == ''success'''
+      run: "failed=0\nfor UV_PYTHON in 3.11 3.12 3.13 3.14 3.15; do\n  export UV_PYTHON\n  (uv sync --locked && uv run --no-sync pytest\
+        \ tests/ --cov=ring_doorbell --cov-report=xml --cov-report=term-missing --import-mode=importlib) || failed=1\ndone\nexit \"\
+        $failed\""
