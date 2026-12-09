@@ -226,7 +226,7 @@ class RingEventListener:
         if action.lower() == PUSH_ACTION_MOTION.lower():
             kind = KIND_MOTION
             state = subtype
-        elif action.lower == PUSH_ACTION_DING.lower():
+        elif action.lower() == PUSH_ACTION_DING.lower():
             kind = KIND_DING
             state = "ringing"
         else:
