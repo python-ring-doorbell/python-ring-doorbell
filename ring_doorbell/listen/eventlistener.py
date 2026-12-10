@@ -68,7 +68,6 @@ class RingEventListener:
 
         self._callbacks: dict[int, OnNotificationCallable] = {}
         self.subscribed = False
-        self._started = False
         self._device_model = self._ring.auth.get_device_model()
 
         self._credentials = credentials
@@ -92,8 +91,13 @@ class RingEventListener:
 
     @property
     def started(self) -> bool:
-        """Return whether the push receiver is logged in and listening."""
-        return bool(self._started and self._receiver and self._receiver.is_started())
+        """Return whether the listener is running, including during reconnection."""
+        return self.session_refresh_task is not None
+
+    @property
+    def connected(self) -> bool:
+        """Return whether the current push receiver is logged in."""
+        return bool(self._receiver and self._receiver.is_started())
 
     def _credentials_updated_cb(self, creds: dict[str, Any]) -> None:
         self._credentials = creds
@@ -174,7 +178,6 @@ class RingEventListener:
 
     async def _stop_locked(self, *, clear_callbacks: bool) -> None:
         """Stop the listener while holding the lifecycle lock."""
-        self._started = False
         receiver = self._receiver
         self._receiver = None
 
@@ -200,14 +203,13 @@ class RingEventListener:
     ) -> bool:
         """Start the listener."""
         async with self._lifecycle_lock:
+            if self.started:
+                return True
             return await self._start_locked(timeout)
 
     async def _start_locked(self, timeout: int) -> bool:
         """Start the listener while holding the lifecycle lock."""
         _logger.debug("Starting event listener")
-        if self.started:
-            return True
-
         if self._receiver:
             await self._stop_locked(clear_callbacks=False)
 
@@ -228,11 +230,13 @@ class RingEventListener:
                 await receiver.start()
                 while not receiver.is_started():  # noqa: ASYNC110
                     await asyncio.sleep(0.05)
+        except TimeoutError:
+            await self._stop_locked(clear_callbacks=False)
+            _logger.warning("Push login timed out; the listener will retry")
         except BaseException:
             await self._stop_locked(clear_callbacks=False)
             raise
 
-        self._started = True
         if self.session_refresh_task is None:
             self.session_refresh_task = asyncio.create_task(
                 self._periodic_session_refresh(timeout)

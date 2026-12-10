@@ -665,3 +665,52 @@ def test_second_generation_chime(ring):
     device._attrs["kind"] = "chime_v4"
     assert device.model == "Chime (2nd Gen)"
     assert device.has_capability("volume")
+
+
+async def test_refresh_reconciles_device_registry(auth, mocker):
+    ring = Ring(auth)
+    devices = ring.devices()
+    assert not devices.all_devices
+    await ring.async_update_devices()
+    doorbell = devices.doorbells[0]
+    assert devices.get_doorbell(doorbell.id) is doorbell
+    with pytest.raises(RingError):
+        devices.get_doorbell(devices.stickup_cams[-1].id)
+    payload = load_fixture_as_dict("ring_devices.json")
+    payload["doorbots"].append(dict(payload["doorbots"][0], id=901))
+    payload["chimes"] = []
+    payload["other"][0]["kind"] = "intercom_handset_video"
+    intercom_id = payload["other"][0]["id"]
+    mocker.patch.object(
+        ring, "_async_query", return_value=mocker.Mock(json=lambda: payload)
+    )
+    await ring.async_update_devices()
+    assert devices.get_doorbell(doorbell.id) is doorbell
+    assert devices.get_doorbell(901).id == 901
+    assert not devices.chimes
+    assert devices.get_video_device(intercom_id) in ring.video_devices()
+    payload["other"][0]["kind"] = "intercom_handset_audio"
+    await ring.async_update_devices()
+    with pytest.raises(RingError):
+        devices.get_video_device(intercom_id)
+
+
+async def test_filtered_history_retry_budget_and_cache(ring, mocker):
+    device = ring.devices().doorbells[0]
+    query = mocker.patch.object(ring, "async_query")
+    query.return_value = mocker.Mock(json=lambda: [{"id": 2, "kind": "ding"}])
+    assert (
+        await device.async_history(
+            kind="ding", limit=1, enforce_limit=True, convert_timezone=False
+        )
+        == device.last_history
+        == [{"id": 2, "kind": "ding"}]
+    )
+    assert (
+        await device.async_history(
+            kind="motion", retry=0, enforce_limit=True, convert_timezone=False
+        )
+        == device.last_history
+        == []
+    )
+    assert query.await_count == 2

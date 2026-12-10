@@ -8,7 +8,7 @@ import pytest
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 from aioresponses import aioresponses
-from ring_doorbell import Auth, Ring, RingError
+from ring_doorbell import Auth, AuthenticationError, Ring, RingError
 from ring_doorbell.webrtcstream import RingWebRtcMessage, RingWebRtcStream
 
 
@@ -90,6 +90,7 @@ async def test_live_view_signaling(mocker):
             "ring_doorbell.webrtcstream.RTC_STREAMING_WEB_SOCKET_ENDPOINT",
             str(server.make_url("/missing")),
         )
+        stream = RingWebRtcStream(ring, 123)
         with pytest.raises(RingError, match="Error generating RTC stream"):
             await stream.generate("offer")
         assert not session.closed
@@ -118,3 +119,74 @@ async def test_close_from_reader_does_not_await_itself():
 
     assert stream.read_task is None
     assert stream.is_alive is False
+
+
+def test_sdp_directions_across_media_sections():
+    stream = RingWebRtcStream(MagicMock(), 1)
+    stream.sdp_offer = (
+        "v=0\r\nm=audio 9 RTP/AVP 0\r\na=recvonly\r\n"
+        "m=video 9 RTP/AVP 96\r\na=recvonly\r\n"
+    )
+    stream.sdp = stream.sdp_offer.replace("recvonly", "sendrecv")
+    stream.force_correct_sdp_answer()
+    assert stream.sdp == stream.sdp_offer.replace("recvonly", "sendonly")
+
+
+async def test_stream_ticket_preserves_authentication_errors(mocker):
+    ring = Ring(Auth("test"))
+    ring.devices_data = {"doorbots": {1: {"id": 1}}}
+    mocker.patch.object(ring, "async_query", side_effect=AuthenticationError())
+    with pytest.raises(AuthenticationError):
+        await (
+            ring.devices()
+            .doorbells[0]
+            .generate_async_webrtc_stream("offer", "session", lambda _: None)
+        )
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+async def test_socket_close_without_ring_close_message(mocker):
+    ring = Ring(Auth("test"))
+    ring.devices_data = {"doorbots": {1: {"id": 1}}}
+    messages = asyncio.Queue()
+
+    async def signal(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.receive_json()
+        await ws.send_json({"body": {}})
+        await ws.send_json({"method": "sdp", "body": {"sdp": "answer"}})
+        await ws.receive_json()
+        await ws.close()
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/ws", signal)
+    async with TestServer(app) as server:
+        mocker.patch(
+            "ring_doorbell.webrtcstream.RTC_STREAMING_WEB_SOCKET_ENDPOINT",
+            str(server.make_url("/ws")),
+        )
+        mocker.patch.object(
+            ring,
+            "async_query",
+            return_value=mocker.Mock(json=lambda: {"ticket": "ticket"}),
+        )
+        device = ring.devices().doorbells[0]
+        async with asyncio.timeout(5):
+            await device.generate_async_webrtc_stream(
+                "offer", "session", messages.put_nowait
+            )
+            assert (await messages.get()).answer == "answer"
+            assert (await messages.get()).error_code == "connection_closed"
+        assert "session" not in device._webrtc_streams
+    await ring.auth.async_close()
+
+
+async def test_sdp_wait_timeout_is_ring_error(mocker):
+    stream = RingWebRtcStream(MagicMock(), 1)
+    mocker.patch.object(stream, "_generate")
+    mocker.patch("ring_doorbell.webrtcstream.SDP_ANSWER_TIMEOUT", 0)
+    with pytest.raises(RingError, match="Unable to generate RTC stream in time"):
+        await stream.generate("offer")
+    assert not stream.is_alive

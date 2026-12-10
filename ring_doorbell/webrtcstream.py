@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from json import loads as json_loads
 from typing import TYPE_CHECKING, Any, TypeAlias
 
-from aiohttp import WSMsgType
+from aiohttp import ClientError, WSMsgType
 from async_timeout import timeout as asyncio_timeout
 
 from ring_doorbell.const import (
@@ -120,8 +120,9 @@ class RingWebRtcStream:
             await asyncio.sleep(SDP_ANSWER_TIMEOUT)
             self.insert_ice_candidates()
         else:
-            async with asyncio_timeout(SDP_ANSWER_TIMEOUT):
-                await self._sdp_answer_event.wait()
+            with contextlib.suppress(TimeoutError):
+                async with asyncio_timeout(SDP_ANSWER_TIMEOUT):
+                    await self._sdp_answer_event.wait()
 
         if not self.sdp:
             exmsg = "Unable to generate RTC stream in time"
@@ -169,6 +170,8 @@ class RingWebRtcStream:
 
             self._offered_event.set()
 
+        except RingError:
+            raise
         except Exception as ex:
             exmsg = "Error generating RTC stream"
             raise RingError(exmsg, ex) from ex
@@ -250,11 +253,30 @@ class RingWebRtcStream:
         """Read messages from the websocket."""
         if TYPE_CHECKING:
             assert self.websocket
-        async for message in self.websocket:
-            if message.type in (WSMsgType.TEXT, WSMsgType.BINARY):
-                await self.handle_message(message.data)
-            elif message.type == WSMsgType.ERROR:
-                raise message.data
+        try:
+            async for message in self.websocket:
+                if message.type in (WSMsgType.TEXT, WSMsgType.BINARY):
+                    try:
+                        await self.handle_message(message.data)
+                    except (KeyError, ValueError, TypeError):
+                        _LOGGER.warning("Ignoring malformed Live View message")
+                elif message.type == WSMsgType.ERROR:
+                    break
+        except Exception:
+            _LOGGER.exception("Error reading Live View signaling")
+        finally:
+            if self.is_alive:
+                await self._connection_lost()
+
+    async def _connection_lost(self) -> None:
+        await self._close(closed_by_self=True)
+        if self._on_message_callback:
+            self._on_message_callback(
+                RingWebRtcMessage(
+                    error_code="connection_closed",
+                    error_message="Live View connection closed",
+                )
+            )
 
     async def pinger(self) -> None:
         """Ping to keep the session alive."""
@@ -268,7 +290,12 @@ class RingWebRtcStream:
         ):
             await asyncio.sleep(self.PING_TIME_SECONDS)
             ping = self.get_session_message("ping", {})
-            await self.websocket.send_json(ping)
+            try:
+                await self.websocket.send_json(ping)
+            except (ClientError, ConnectionError, TimeoutError):
+                if self.is_alive:
+                    await self._connection_lost()
+                return
 
     def handle_ice_message(self, message: dict) -> None:
         """Handle an ice candidate message."""
@@ -324,29 +351,16 @@ class RingWebRtcStream:
         """
         _LOGGER.debug("Attempt to fix sdp answer...")
         if isinstance(self.sdp, str) and isinstance(self.sdp_offer, str):
-            sdp_kinds = ["audio", "video", "application"]
-            sdp_directions = ["sendrecv", "sendonly", "recvonly", "inactive"]
-            sdp_pattern = (
-                "m=(?P<kind>{})(.|\n)+?a=(?P<direction>{})(\r|\n|\r\n)".format(
-                    "|".join(sdp_kinds), "|".join(sdp_directions)
-                )
-            )
-
-            sdp_direction_offers = re.finditer(sdp_pattern, self.sdp_offer)
-            sdp_answers = re.finditer(sdp_pattern, self.sdp)
-
-            for offer in sdp_direction_offers:
-                for answer in sdp_answers:
-                    if (
-                        offer.group("kind") == answer.group("kind")
-                        and offer.group("direction") == "recvonly"
-                        and answer.group("direction") == "sendrecv"
-                    ):
-                        correct_answer = re.sub(
-                            "a=sendrecv", "a=sendonly", answer.group(0)
-                        )
-                        _LOGGER.debug("Replacing answer with: %s", str(correct_answer))
-                        self.sdp = self.sdp.replace(answer.group(0), correct_answer)
+            offers = re.split(r"(?m)^m=", self.sdp_offer)
+            answers = re.split(r"(?m)^m=", self.sdp)
+            for index, (offer, answer) in enumerate(
+                zip(offers[1:], answers[1:], strict=False), 1
+            ):
+                if re.search(r"(?m)^a=recvonly\r?$", offer):
+                    answers[index] = re.sub(
+                        r"(?m)^a=sendrecv(?=\r?$)", "a=sendonly", answer
+                    )
+            self.sdp = "m=".join(answers)
 
     def insert_ice_candidates(self) -> None:
         """Insert an ice candidate into the sdp answer.
@@ -391,7 +405,7 @@ class RingWebRtcStream:
             await close_cb()
         if ping_task := self.ping_task:
             self.ping_task = None
-            if not ping_task.done():
+            if not ping_task.done() and ping_task is not asyncio.current_task():
                 ping_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await ping_task

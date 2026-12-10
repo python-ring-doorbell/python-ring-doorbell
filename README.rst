@@ -163,7 +163,7 @@ For the deprecated sync example see `test_sync.py <https://github.com/python-rin
         await ring.async_update_data()
 
         devices = ring.devices()
-        pprint(devices.devices_combined)
+        pprint(devices.all_devices)
         await auth.async_close()
 
 
@@ -179,10 +179,9 @@ Event Listener
     event_listener.add_notification_callback(_event_handler(ring).on_event)
     await event_listener.start()
 
-The listener's ``started`` property reports the receiver's current connection
-state. After a successful start, the listener can reconnect in the background.
-Always await ``event_listener.stop()`` during shutdown, including when the
-receiver is disconnected.
+The listener's ``started`` property stays true during reconnection.
+Use ``connected`` to check whether the receiver is logged in. Call
+``await event_listener.stop()`` at shutdown.
 
 Native event metadata
 ~~~~~~~~~~~~~~~~~~~~~
