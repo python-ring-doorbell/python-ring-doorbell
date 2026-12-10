@@ -7,7 +7,6 @@ on:
       - '*'
 env:
   PYPI_PROJECT: ring-doorbell
-  UV_PYTHON: "3.12"
 
 # GITHUB_TOKEN must have write access
 # https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/signing-the-distribution-packages
@@ -15,6 +14,8 @@ env:
 jobs:
   build:
     name: Build distribution
+    env:
+      UV_PYTHON: "3.12"
     runs-on: ubuntu-latest
 
     steps:
