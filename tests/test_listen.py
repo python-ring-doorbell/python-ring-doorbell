@@ -59,7 +59,7 @@ async def test_listen_waits_until_receiver_is_logged_in(auth):
     await listener.stop()
 
 
-async def test_started_tracks_receiver_health(auth):
+async def test_connected_tracks_receiver_health(auth):
     import firebase_messaging
 
     ring = Ring(auth)
@@ -69,7 +69,8 @@ async def test_started_tracks_receiver_health(auth):
 
     firebase_messaging.FcmPushClient.is_started.return_value = False
 
-    assert listener.started is False
+    assert listener.started is True
+    assert listener.connected is False
     await listener.stop()
     firebase_messaging.FcmPushClient.stop.assert_awaited_once()
 
@@ -93,13 +94,17 @@ async def test_listen_timeout_cleans_up_partial_receiver(auth):
     ring = Ring(auth)
     listener = RingEventListener(ring)
 
-    with pytest.raises(TimeoutError):
-        await listener.start(timeout=0)
-
-    assert listener.started is False
+    assert await listener.start(timeout=0)
+    assert listener.started
+    assert not listener.connected
     assert listener.subscribed is False
     assert listener._receiver is None
     firebase_messaging.FcmPushClient.stop.assert_awaited_once()
+    firebase_messaging.FcmPushClient.is_started.return_value = True
+    await listener._maintain_receiver(10)
+    assert listener.connected
+    await listener.stop()
+    assert not listener.started
 
 
 async def test_checkin_error_is_not_masked_by_pre_start_cleanup(auth):

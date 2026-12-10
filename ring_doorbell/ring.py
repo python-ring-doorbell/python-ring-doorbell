@@ -6,13 +6,15 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import replace
+from functools import partial
 from itertools import chain
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from ring_doorbell import RingEvent
 from ring_doorbell.chime import RingChime
 from ring_doorbell.doorbot import RingDoorBell
 from ring_doorbell.exceptions import RingError
+from ring_doorbell.generic import RingGeneric
 from ring_doorbell.group import RingLightGroup
 from ring_doorbell.other import RingOther
 from ring_doorbell.stickup_cam import RingStickUpCam
@@ -28,10 +30,11 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from ring_doorbell.auth import Auth
-    from ring_doorbell.generic import RingGeneric
+
+_DeviceT = TypeVar("_DeviceT", bound=RingGeneric)
 
 _logger = logging.getLogger(__name__)
 
@@ -109,6 +112,9 @@ class Ring:
             device_type: {obj["id"]: obj for obj in devices}
             for device_type, devices in data.items()
         }
+
+        if self._devices is not None:
+            self._devices.update(self, self.devices_data)
 
     async def async_update_dings(self) -> None:
         """Update dings data."""
@@ -235,11 +241,8 @@ class Ring:
         )
 
     def video_devices(self) -> Sequence[RingDoorBell]:
-        """Get all devices."""
-        devices = self.devices()
-        return list(
-            chain(devices.doorbots, devices.authorized_doorbots, devices.stickup_cams)
-        )
+        """Return cameras and doorbells."""
+        return self.devices().video_devices
 
     def groups(self) -> Mapping[str, RingLightGroup]:
         """Get all groups."""
@@ -328,28 +331,45 @@ class RingDevices:
         self._authorized_doorbots: list[RingDoorBell] = []
         self._other: list[RingOther] = []
 
-        for device_type, devices in devices_data.items():
-            if device_type == "stickup_cams":
-                self._stickup_cams = [
-                    RingStickUpCam(ring, device_id) for device_id in devices
-                ]
-            if device_type == "chimes":
-                self._chimes = [RingChime(ring, device_id) for device_id in devices]
-            if device_type == "doorbots":
-                self._doorbots = [
-                    RingDoorBell(ring, device_id) for device_id in devices
-                ]
-            if device_type == "authorized_doorbots":
-                self._authorized_doorbots = [
-                    RingDoorBell(ring, device_id, shared=True) for device_id in devices
-                ]
-            if device_type == "other":
-                self._other = [
-                    RingOther(ring, device_id, shared=True)
-                    for device_id, device in devices.items()
-                    if (device_kind := device.get("kind"))
-                    and device_kind in INTERCOM_KINDS
-                ]
+        self.update(ring, devices_data)
+
+    def update(
+        self, ring: Ring, devices_data: dict[str, dict[int, dict[str, Any]]]
+    ) -> None:
+        """Reconcile discovered devices while keeping active device instances."""
+
+        def reconcile(
+            current: list[_DeviceT],
+            ids: Iterator[int],
+            factory: Callable[[int], _DeviceT],
+        ) -> None:
+            existing = {device.device_api_id: device for device in current}
+            current[:] = [existing[i] if i in existing else factory(i) for i in ids]
+
+        reconcile(
+            self._stickup_cams,
+            iter(devices_data.get("stickup_cams", {})),
+            partial(RingStickUpCam, ring),
+        )
+        reconcile(
+            self._chimes, iter(devices_data.get("chimes", {})), partial(RingChime, ring)
+        )
+        reconcile(
+            self._doorbots,
+            iter(devices_data.get("doorbots", {})),
+            partial(RingDoorBell, ring),
+        )
+        reconcile(
+            self._authorized_doorbots,
+            iter(devices_data.get("authorized_doorbots", {})),
+            partial(RingDoorBell, ring, shared=True),
+        )
+        intercom_ids = (
+            i
+            for i, attrs in devices_data.get("other", {}).items()
+            if attrs.get("kind") in INTERCOM_KINDS
+        )
+        reconcile(self._other, intercom_ids, partial(RingOther, ring, shared=True))
         self._all_devices = {
             device.id: device
             for device in chain(
@@ -421,8 +441,16 @@ class RingDevices:
 
     @property
     def video_devices(self) -> Sequence[RingDoorBell]:
-        """The video devices, i.e. doorbells and stickup_cams."""
+        """Return cameras and doorbells."""
         return [*self._doorbots, *self._authorized_doorbots, *self._stickup_cams]
+
+    @property
+    def live_view_devices(self) -> Sequence[RingDoorBell | RingOther]:
+        """Return cameras, doorbells, and video intercoms."""
+        return [
+            *self.video_devices,
+            *(device for device in self._other if device.has_capability("video")),
+        ]
 
     def get_device(self, device_api_id: int) -> RingGeneric:
         """Get device by api id."""
@@ -436,7 +464,7 @@ class RingDevices:
         if (
             (device := self._all_devices.get(device_api_id))
             and isinstance(device, RingDoorBell)
-            and not issubclass(device.__class__, RingDoorBell)
+            and not isinstance(device, RingStickUpCam)
         ):
             return device
         msg = f"doorbell with id {device_api_id} not found"
@@ -473,6 +501,16 @@ class RingDevices:
         """Get video capable device by api id."""
         if (device := self._all_devices.get(device_api_id)) and isinstance(
             device, RingDoorBell
+        ):
+            return device
+        msg = f"video capable device with id {device_api_id} not found"
+        raise RingError(msg)
+
+    def get_live_view_device(self, device_api_id: int) -> RingDoorBell | RingOther:
+        """Get a camera, doorbell, or video intercom by API ID."""
+        device = self._all_devices.get(device_api_id)
+        if isinstance(device, RingDoorBell) or (
+            isinstance(device, RingOther) and device.has_capability("video")
         ):
             return device
         msg = f"video capable device with id {device_api_id} not found"

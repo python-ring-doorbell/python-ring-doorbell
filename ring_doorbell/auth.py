@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from contextlib import contextmanager
 from functools import cached_property
 from json import loads as json_loads
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -27,7 +29,22 @@ from ring_doorbell.exceptions import (
 from ring_doorbell.util import _DeprecatedSyncApiHandler
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+
+
+@contextmanager
+def _translate_transport_errors(url: str) -> Iterator[None]:
+    try:
+        yield
+    except TimeoutError as ex:
+        msg = f"Timeout error during query of url {url}: {ex}"
+        raise RingTimeout(msg) from ex
+    except ClientResponseError as ex:
+        msg = f"HTTP error with status code {ex.status} during query of url {url}: {ex}"
+        raise RingError(msg) from ex
+    except ClientError as ex:
+        msg = f"aiohttp Client error during query of url {url}: {ex}"
+        raise RingError(msg) from ex
 
 
 class Auth:
@@ -62,6 +79,7 @@ class Auth:
         self.device_model = "ring-doorbell:" + user_agent
         self.token_updater = token_updater
         self._token: dict[str, Any] = token or {}
+        self._refresh_lock = asyncio.Lock()
         self._local_session: ClientSession | None = None
         self.http_client_session = http_client_session
         self._oauth_client = LegacyApplicationClient(
@@ -93,59 +111,50 @@ class Auth:
             headers["2fa-support"] = "true"
             headers["2fa-code"] = otp_code
 
-        try:
-            body = self._oauth_client.prepare_request_body(
-                username, password, scope=OAuth.SCOPE, include_client_id=True
-            )
-            data = dict(urldecode(body))
-            resp = await self.session.request(
-                "POST",
-                OAuth.ENDPOINT,
-                data=data,
-                headers=headers,
-                auth=self._auth,
-            )
-            async with resp:
-                text = await resp.text()
-            self._token = self._oauth_client.parse_request_body_response(
-                text, scope=OAuth.SCOPE
-            )
-        except MissingTokenError as ex:
-            raise Requires2FAError from ex
-        except OAuth2Error as ex:
-            raise AuthenticationError(ex) from ex
+        body = self._oauth_client.prepare_request_body(
+            username, password, scope=OAuth.SCOPE, include_client_id=True
+        )
+        return await self._request_token(dict(urldecode(body)), headers, login=True)
 
+    async def _request_token(
+        self, data: dict, headers: dict[str, str], *, login: bool = False
+    ) -> dict[str, Any]:
+        with _translate_transport_errors(OAuth.ENDPOINT):
+            async with self.session.request(
+                "POST", OAuth.ENDPOINT, data=data, headers=headers, auth=self._auth
+            ) as resp:
+                if login and resp.status == 412:
+                    raise Requires2FAError
+                if resp.status == 429 or resp.status >= 500:
+                    resp.raise_for_status()
+                text = await resp.text()
+                try:
+                    self._token = self._oauth_client.parse_request_body_response(
+                        text, scope=OAuth.SCOPE
+                    )
+                except MissingTokenError as ex:
+                    msg = f"Missing access token in OAuth response (HTTP {resp.status})"
+                    raise RingError(msg) from ex
+                except OAuth2Error as ex:
+                    raise AuthenticationError(ex) from ex
         if self.token_updater is not None:
             self.token_updater(self._token)
-
         return self._token
 
     async def async_refresh_tokens(self) -> dict[str, Any]:
         """Refresh the auth tokens."""
-        try:
+        previous = self._token
+        async with self._refresh_lock:
+            if previous is not self._token:
+                return self._token
             headers = {
                 "Accept": "application/json",
-                "Content-Type": ("application/x-www-form-urlencoded;charset=UTF-8"),
+                "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
             }
             body = self._oauth_client.prepare_refresh_body(
                 refresh_token=self._token["refresh_token"]
             )
-            data = dict(urldecode(body))
-            resp = await self.session.request(
-                "POST", OAuth.ENDPOINT, data=data, headers=headers, auth=self._auth
-            )
-            async with resp:
-                text = await resp.text()
-            self._token = self._oauth_client.parse_request_body_response(
-                text, scope=OAuth.SCOPE
-            )
-        except OAuth2Error as ex:
-            raise AuthenticationError(ex) from ex
-
-        if self.token_updater is not None:
-            self.token_updater(self._token)
-
-        return self._token
+            return await self._request_token(dict(urldecode(body)), headers)
 
     def get_hardware_id(self) -> str:
         """Get hardware ID."""
@@ -209,57 +218,34 @@ class Auth:
             headers["Content-Type"] = "application/json"
 
         try:
-            try:
-                url, headers, data = self._oauth_client.add_token(
-                    url,
-                    http_method=method,
-                    body=data,
-                    headers=headers,
-                )
-
-                resp = await self.session.request(
-                    method, url, headers=headers, data=data, **kwargs
-                )
-            except TokenExpiredError:
-                self._token = await self.async_refresh_tokens()
-                url, headers, data = self._oauth_client.add_token(
-                    url,
-                    http_method=method,
-                    body=data,
-                    headers=headers,
-                )
-                resp = await self.session.request(
-                    method, url, headers=headers, data=data, **kwargs
-                )
-        except AuthenticationError:
-            raise  # refresh_tokens will return this error if not valid
-        except TimeoutError as ex:
-            msg = f"Timeout error during query of url {url}: {ex}"
-            raise RingTimeout(msg) from ex
-        except ClientError as ex:
-            msg = f"aiohttp Client error during query of url {url}: {ex}"
-            raise RingError(msg) from ex
+            with _translate_transport_errors(url):
+                refreshed = False
+                while True:
+                    token = self._token
+                    try:
+                        uri, request_headers, body = self._oauth_client.add_token(
+                            url, http_method=method, body=data, headers=headers.copy()
+                        )
+                    except TokenExpiredError:
+                        if refreshed:
+                            raise
+                    else:
+                        async with self.session.request(
+                            method, uri, headers=request_headers, data=body, **kwargs
+                        ) as resp:
+                            if resp.status != 401 or refreshed:
+                                if raise_for_status:
+                                    resp.raise_for_status()
+                                return Auth.Response(await resp.read(), resp.status)
+                    # Another in-flight request may have refreshed this token.
+                    if self._token is token:
+                        await self.async_refresh_tokens()
+                    refreshed = True
+        except RingError:
+            raise
         except Exception as ex:
             msg = f"Unknown error during query of url {url}: {ex}"
             raise RingError(msg) from ex
-
-        async with resp:
-            if resp.status == 401:
-                # Check whether there's an issue with the token grant
-                self._token = await self.async_refresh_tokens()
-
-            if raise_for_status:
-                try:
-                    resp.raise_for_status()
-                except ClientResponseError as ex:
-                    msg = (
-                        f"HTTP error with status code {resp.status} "
-                        f"during query of url {url}: {ex}"
-                    )
-                    raise RingError(msg) from ex
-
-            response_data = await resp.read()
-        return Auth.Response(response_data, resp.status)
 
     @cached_property
     def _dep_handler(self) -> _DeprecatedSyncApiHandler:

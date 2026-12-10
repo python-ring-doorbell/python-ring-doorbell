@@ -15,6 +15,7 @@ from ring_doorbell.cli import (
     _event_handler,
     cli,
     devices_command,
+    history_command,
     in_home_chime,
     list_command,
     listen,
@@ -433,3 +434,37 @@ async def test_get_device(ring, aioresponses_mock, devices_fixture):
     )
     assert res.exit_code == 1
     assert "Cannot find intercom with name Frontx" in res.output
+
+
+async def test_conflicting_motion_flags(ring):
+    result = await CliRunner().invoke(
+        motion_detection, ["--device-name", "Front", "--on", "--off"], obj=ring
+    )
+    assert result.exit_code == 2
+    assert "mutually exclusive" in result.output
+
+
+async def test_failed_intercom_unlock(ring, mocker):
+    mocker.patch.object(ring.devices().other[0], "async_open_door", return_value=False)
+    result = await CliRunner().invoke(open_door, ["--device-name", "Ingress"], obj=ring)
+    assert result.exit_code == 1
+    assert "did not open" in result.output
+
+
+async def test_history_without_name(ring, mocker):
+    devices = ring.get_device_list()
+    for device in devices:
+        mocker.patch.object(device, "async_history", return_value=[])
+    result = await CliRunner().invoke(history_command, ["--json"], obj=ring)
+    assert result.exit_code == 0
+    assert set(json.loads(result.output)) == {
+        str(device.id) for device in devices if device.has_capability("history")
+    }
+
+
+async def test_chime_duration_rejects_eleven(ring):
+    result = await CliRunner().invoke(
+        in_home_chime, ["--device-name", "Front Door", "duration", "11"], obj=ring
+    )
+    assert result.exit_code == 2
+    assert "0<=x<=10" in result.output

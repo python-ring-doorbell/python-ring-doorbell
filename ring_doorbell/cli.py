@@ -124,7 +124,12 @@ class MutuallyExclusiveOption(click.Option):
         super().__init__(*args, **kwargs)
 
     async def handle_parse_result(self, ctx, opts, args):
-        if self.mutually_exclusive.intersection(opts) and self.name in opts:
+        conflicts = {
+            option.name
+            for option in ctx.command.params
+            if self.mutually_exclusive.intersection(option.opts)
+        }
+        if conflicts.intersection(opts) and self.name in opts:
             msg = (
                 "Illegal usage: `{}` is mutually exclusive with "
                 "arguments `{}`.".format(self.name, ", ".join(self.mutually_exclusive))
@@ -190,7 +195,8 @@ async def _get_ring(username, password, do_update_data, user_agent=USER_AGENT):
         try:
             await do_method()
         except AuthenticationError:
-            auth = await _do_auth(username, password)
+            await auth.async_close()
+            auth = await _do_auth(username, password, user_agent=user_agent)
             ring = Ring(auth)
             do_method = (
                 ring.async_update_data if do_update_data else ring.async_create_session
@@ -606,6 +612,16 @@ async def history_command(ctx, ring: Ring, device_name, kind, limit, json_flag):
             "(Pretty format coming soon, if you want json consistently "
             + "from this command provide the --json flag)"
         )
+    if device_name is None:
+        histories = {
+            device.device_api_id: await device.async_history(
+                limit=limit, kind=kind, convert_timezone=False
+            )
+            for device in ring.get_device_list()
+            if device.has_capability("history")
+        }
+        echo(json.dumps(histories, indent=2))
+        return None
     device = ring.get_device_by_name(device_name)
     if not device:
         echo(
@@ -687,8 +703,6 @@ async def videos(
             )
             return await ctx.invoke(list_command)
 
-    if not device:  # Make mypy happy
-        return None
     if (
         not count
         and not download
@@ -841,11 +855,11 @@ async def enabled(ctx, device: RingDoorBell, enable: bool | None):
 @in_home_chime.command()
 @pass_doorbell
 @click.pass_context
-@click.argument("duration", type=click.IntRange(0, 100), default=None, required=False)
+@click.argument("duration", type=click.IntRange(0, 10), default=None, required=False)
 async def duration(ctx, device: RingDoorBell, duration: int | None):
     """Gets/sets the in-home chime duration.
 
-    DURATION: Value between 0 and 100
+    DURATION: Value between 0 and 10
     """
     if duration is None:
         echo(device.existing_doorbell_type_duration)
@@ -968,7 +982,8 @@ async def open_door(ctx, ring: Ring, device_name: str | None) -> None:
         device_name,
         device_description="intercom",
     )
-    await device.async_open_door()
+    if not await device.async_open_door():
+        raise click.ClickException(f"{device.name} did not open")
     echo(f"{device.name} opened")
 
 

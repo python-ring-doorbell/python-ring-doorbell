@@ -221,11 +221,12 @@ class RingGeneric:
                 # return because already matched the number
                 # of events by kind
                 if len(response) >= original_limit:
-                    return response[:original_limit]
+                    response = response[:original_limit]
+                    break
 
                 # ensure the loop will exit after max queries
                 queries += 1
-                if queries == retry:
+                if queries >= retry:
                     _LOGGER.debug(
                         "Could not find total of %s of kind %s", original_limit, kind
                     )
