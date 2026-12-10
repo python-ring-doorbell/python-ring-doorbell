@@ -703,9 +703,6 @@ async def videos(
             )
             return await ctx.invoke(list_command)
 
-    if not isinstance(device, RingDoorBell):
-        echo(f"{device.name} does not support recording downloads")
-        return None
     if (
         not count
         and not download

@@ -218,9 +218,7 @@ class Ring:
             else all_devices[names_to_idx[device_name]]
         )
 
-    def get_video_device_by_name(
-        self, device_name: str
-    ) -> RingDoorBell | RingOther | None:
+    def get_video_device_by_name(self, device_name: str) -> RingDoorBell | None:
         """Return a device using it's name."""
         video_devices = self.video_devices()
         names_to_idx = {device.name: idx for (idx, device) in enumerate(video_devices)}
@@ -242,8 +240,8 @@ class Ring:
             else all_devices[api_id_to_idx[device_api_id]]
         )
 
-    def video_devices(self) -> Sequence[RingDoorBell | RingOther]:
-        """Get all devices."""
+    def video_devices(self) -> Sequence[RingDoorBell]:
+        """Return cameras and doorbells."""
         return self.devices().video_devices
 
     def groups(self) -> Mapping[str, RingLightGroup]:
@@ -442,12 +440,15 @@ class RingDevices:
         return list(self._all_devices.values())
 
     @property
-    def video_devices(self) -> Sequence[RingDoorBell | RingOther]:
-        """Return doorbells, cameras and video-capable intercoms."""
+    def video_devices(self) -> Sequence[RingDoorBell]:
+        """Return cameras and doorbells."""
+        return [*self._doorbots, *self._authorized_doorbots, *self._stickup_cams]
+
+    @property
+    def live_view_devices(self) -> Sequence[RingDoorBell | RingOther]:
+        """Return cameras, doorbells, and video intercoms."""
         return [
-            *self._doorbots,
-            *self._authorized_doorbots,
-            *self._stickup_cams,
+            *self.video_devices,
             *(device for device in self._other if device.has_capability("video")),
         ]
 
@@ -496,8 +497,17 @@ class RingDevices:
         msg = f"other device with id {device_api_id} not found"
         raise RingError(msg)
 
-    def get_video_device(self, device_api_id: int) -> RingDoorBell | RingOther:
+    def get_video_device(self, device_api_id: int) -> RingDoorBell:
         """Get video capable device by api id."""
+        if (device := self._all_devices.get(device_api_id)) and isinstance(
+            device, RingDoorBell
+        ):
+            return device
+        msg = f"video capable device with id {device_api_id} not found"
+        raise RingError(msg)
+
+    def get_live_view_device(self, device_api_id: int) -> RingDoorBell | RingOther:
+        """Get a camera, doorbell, or video intercom by API ID."""
         device = self._all_devices.get(device_api_id)
         if isinstance(device, RingDoorBell) or (
             isinstance(device, RingOther) and device.has_capability("video")

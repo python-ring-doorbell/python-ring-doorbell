@@ -688,11 +688,14 @@ async def test_refresh_reconciles_device_registry(auth, mocker):
     assert devices.get_doorbell(doorbell.id) is doorbell
     assert devices.get_doorbell(901).id == 901
     assert not devices.chimes
-    assert devices.get_video_device(intercom_id) in ring.video_devices()
+    assert devices.get_live_view_device(intercom_id) in devices.live_view_devices
+    assert devices.get_other(intercom_id) not in ring.video_devices()
+    with pytest.raises(RingError):
+        devices.get_video_device(intercom_id)
     payload["other"][0]["kind"] = "intercom_handset_audio"
     await ring.async_update_devices()
     with pytest.raises(RingError):
-        devices.get_video_device(intercom_id)
+        devices.get_live_view_device(intercom_id)
 
 
 async def test_filtered_history_retry_budget_and_cache(ring, mocker):

@@ -170,6 +170,14 @@ For the deprecated sync example see `test_sync.py <https://github.com/python-rin
     if __name__ == "__main__":
         asyncio.run(main())
 
+Live View device discovery
+++++++++++++++++++++++++++
+
+Use ``ring.devices().live_view_devices`` to enumerate cameras, doorbells and
+video intercoms. Use ``get_live_view_device(device_api_id)`` on ``ring.devices()``
+to look up a device by its Ring ID. For recorded video, use ``video_devices``
+to enumerate cameras and doorbells.
+
 Event Listener
 ++++++++++++++
 
