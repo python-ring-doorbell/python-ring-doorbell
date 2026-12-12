@@ -107,6 +107,51 @@ async def test_listen_timeout_cleans_up_partial_receiver(auth):
     assert not listener.started
 
 
+async def test_registration_retries_and_delivers_doorbell_event(ring, mocker):
+    import firebase_messaging
+
+    creds = {"saved": True}
+    listener = RingEventListener(ring, creds)
+    mocker.patch.object(listener, "SESSION_REFRESH_RETRY_INTERVAL", 0)
+    checkin = firebase_messaging.FcmPushClient.checkin_or_register
+    checkin.side_effect = [RuntimeError("registration failed")] * 2 + ["new-token"]
+    connected = asyncio.Event()
+    firebase_messaging.FcmPushClient.start.side_effect = connected.set
+    try:
+        assert await listener.start()
+        assert not listener.connected
+        assert not listener.subscribed
+        assert await listener.start()
+        checkin.assert_awaited_once()
+        callback = mocker.Mock()
+        listener.add_notification_callback(callback)
+        await asyncio.wait_for(connected.wait(), timeout=2)
+        assert listener.connected
+        assert listener.subscribed
+        assert listener._receiver.credentials is creds
+        listener._receiver.callback(load_alert_v1("doorbot_ding", 123456781), "ding")
+        callback.assert_called_once()
+        assert callback.call_args.args[0].kind == "ding"
+        assert checkin.await_count == 3
+    finally:
+        await listener.stop()
+
+
+async def test_stop_during_registration_backoff(auth):
+    import firebase_messaging
+
+    checkin = firebase_messaging.FcmPushClient.checkin_or_register
+    checkin.side_effect = RuntimeError("registration failed")
+    listener = RingEventListener(Ring(auth))
+    assert await listener.start()
+    task = listener.session_refresh_task
+    await asyncio.sleep(0)
+    await listener.stop()
+    assert task.cancelled()
+    assert not listener.started
+    checkin.assert_awaited_once()
+
+
 async def test_checkin_error_is_not_masked_by_pre_start_cleanup(auth):
     import firebase_messaging
 

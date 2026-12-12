@@ -45,6 +45,10 @@ OnNotificationCallable = Callable[[RingEvent], None]
 CredentialsUpdatedCallable = Callable[[dict[str, Any]], None]
 
 
+class _RegistrationError(RuntimeError):
+    """FCM could not register the push receiver."""
+
+
 class RingEventListener:
     """Class to connect to firebase cloud messaging."""
 
@@ -205,7 +209,20 @@ class RingEventListener:
         async with self._lifecycle_lock:
             if self.started:
                 return True
-            return await self._start_locked(timeout)
+            delay = self.RECEIVER_CHECK_INTERVAL
+            try:
+                if not await self._start_locked(timeout):
+                    return False
+            except _RegistrationError:
+                delay = self.SESSION_REFRESH_RETRY_INTERVAL
+                _logger.warning(
+                    "FCM registration failed; retrying in %s seconds", delay
+                )
+
+            self.session_refresh_task = asyncio.create_task(
+                self._periodic_session_refresh(timeout, delay)
+            )
+            return True
 
     async def _start_locked(self, timeout: int) -> bool:
         """Start the listener while holding the lifecycle lock."""
@@ -237,12 +254,7 @@ class RingEventListener:
             await self._stop_locked(clear_callbacks=False)
             raise
 
-        if self.session_refresh_task is None:
-            self.session_refresh_task = asyncio.create_task(
-                self._periodic_session_refresh(timeout)
-            )
-        _logger.debug("Started event listener")
-        return self.started
+        return True
 
     def _create_receiver(self) -> RingFcmPushClient:
         """Create the FCM receiver for this listener."""
@@ -263,6 +275,10 @@ class RingEventListener:
         """Register the FCM client and subscribe its token with Ring."""
         try:
             self.fcm_token = await receiver.checkin_or_register()
+        except RuntimeError as err:
+            # firebase-messaging reports registration failures as RuntimeError.
+            await self._stop_locked(clear_callbacks=False)
+            raise _RegistrationError from err
         except BaseException:
             await self._stop_locked(clear_callbacks=False)
             raise
@@ -284,15 +300,17 @@ class RingEventListener:
             return False
         return True
 
-    async def _periodic_session_refresh(self, timeout: int) -> None:
+    async def _periodic_session_refresh(self, timeout: int, delay: int) -> None:
         while True:
-            await asyncio.sleep(self.RECEIVER_CHECK_INTERVAL)
+            await asyncio.sleep(delay)
             try:
                 async with self._lifecycle_lock:
                     await self._maintain_receiver(timeout)
             except Exception:
                 _logger.exception("Error maintaining Ring push notifications")
-                await asyncio.sleep(self.SESSION_REFRESH_RETRY_INTERVAL)
+                delay = self.SESSION_REFRESH_RETRY_INTERVAL
+            else:
+                delay = self.RECEIVER_CHECK_INTERVAL
 
     async def _maintain_receiver(self, timeout: int) -> None:
         # FCM handles transient reconnects itself. Restart after it gives up.
