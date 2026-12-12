@@ -187,7 +187,8 @@ Event Listener
     event_listener.add_notification_callback(_event_handler(ring).on_event)
     await event_listener.start()
 
-The listener's ``started`` property stays true during reconnection.
+The listener retries failed FCM registration in the background every five minutes.
+Its ``started`` property stays true during registration retries and reconnection.
 Use ``connected`` to check whether the receiver is logged in. Call
 ``await event_listener.stop()`` at shutdown.
 
