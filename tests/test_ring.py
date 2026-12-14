@@ -106,6 +106,15 @@ def test_wired_doorbell_plus_2_attributes(ring):
     assert dev.has_capability("volume") is True
 
 
+def test_battery_doorbell_2k_plus(ring):
+    dev = ring.devices()["doorbots"][0]
+    dev._attrs["kind"] = "cocoa_doorbell_v4"
+
+    assert dev.model == "Battery Doorbell 2K Plus"
+    for capability in ("battery", "ding", "motion_detection", "video", "pre_roll"):
+        assert dev.has_capability(capability)
+
+
 def test_shared_doorbell_attributes(ring):
     data = ring.devices()
     dev = data["authorized_doorbots"][0]

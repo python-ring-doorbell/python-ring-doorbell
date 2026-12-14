@@ -13,6 +13,10 @@ from tests.conftest import load_alert_v1, load_alert_v2
     ("provider", "body", "description"),
     [
         ("llm", "A person walks along a path.", "A person walks along a path."),
+        ("llm,identity,enriched_name,hero", "A person walks.", "A person walks."),
+        ("identity, llm ,hero", "A person walks.", "A person walks."),
+        ("identity,not_llm", "Motion detected", None),
+        ("llm,identity", None, None),
         ("default", "There is a Person at your Camera", None),
         (None, "Motion detected", None),
         ("future_provider", "A person walks along a path.", None),
@@ -107,7 +111,7 @@ async def test_delayed_description_updates_only_its_original_event(auth, mocker)
 
         data = json.loads(message["data"]["data"])
         android_config = json.loads(message["data"]["android_config"])
-        data["event"]["description_provider"] = "llm"
+        data["event"]["description_provider"] = "llm,identity,enriched_name,hero"
         android_config["body"] = "A person walks along a path."
         message["data"]["data"] = json.dumps(data)
         message["data"]["android_config"] = json.dumps(android_config)
