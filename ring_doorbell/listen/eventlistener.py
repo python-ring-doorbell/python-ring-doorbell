@@ -448,6 +448,7 @@ class RingEventListener:
             return None
         created_at = ding["created_at"]
         create_seconds = parse_datetime(created_at).timestamp()
+        provider = event.get("description_provider")
         return RingEvent(
             int(event_id),
             device["id"],
@@ -458,10 +459,11 @@ class RingEventListener:
             expires_in=DEFAULT_LISTEN_EVENT_EXPIRES_IN,
             state=ding["subtype"],
             detection_type=ding.get("detection_type"),
-            description_provider=event.get("description_provider"),
+            description_provider=provider,
             description=(
                 android_config.get("body")
-                if event.get("description_provider") == "llm"
+                if isinstance(provider, str)
+                and any(token.strip() == "llm" for token in provider.split(","))
                 else None
             ),
         )
