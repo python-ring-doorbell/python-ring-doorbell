@@ -242,6 +242,28 @@ def test_outdoor_cam_powered_attributes(ring, kind, model):
 
 
 @pytest.mark.parametrize(
+    ("battery_present", "battery_life"),
+    [pytest.param(True, 76, id="battery"), pytest.param(False, None, id="plug-in")],
+)
+def test_stickup_cam_pro(ring, battery_present, battery_life):
+    """Stick Up Cam Pro (stickup_cam_medusa) is recognized.
+
+    It is sold as a battery and as a plug-in model, so battery support is read
+    from the device health like the Outdoor Cams.
+    """
+    dev = ring.devices()["stickup_cams"][0]
+    dev._attrs["kind"] = "stickup_cam_medusa"
+    dev._attrs["battery_life"] = battery_life
+    dev._attrs["health"] = {"battery_present": battery_present}
+
+    assert dev.model == "Stick Up Cam Pro"
+    assert dev.has_capability("battery") is battery_present
+    for capability in ("motion_detection", "video", "siren", "history"):
+        assert dev.has_capability(capability) is True
+    assert dev.has_capability("light") is False
+
+
+@pytest.mark.parametrize(
     ("kind", "model"),
     [
         pytest.param("jewelfish_camera", "Indoor Cam 4K", id="indoor-cam-4k"),
