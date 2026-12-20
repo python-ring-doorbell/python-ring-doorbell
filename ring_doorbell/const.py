@@ -198,6 +198,7 @@ STICKUP_CAM_BATTERY_KINDS = ["stickup_cam_lunar"]
 STICKUP_CAM_ELITE_KINDS = ["stickup_cam_elite", "stickup_cam_wired"]
 STICKUP_CAM_WIRED_KINDS = STICKUP_CAM_ELITE_KINDS  # Deprecated
 STICKUP_CAM_GEN3_KINDS = ["cocoa_camera"]
+STICKUP_CAM_PRO_KINDS = ["stickup_cam_medusa"]
 OUTDOOR_CAM_2K_KINDS = ["chromis_stickup"]
 OUTDOOR_CAM_PRO_KINDS = ["cocoa_camera_v3"]
 OUTDOOR_CAM_PLUS_KINDS = ["cocoa_camera_v2"]

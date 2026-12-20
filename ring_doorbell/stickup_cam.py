@@ -37,6 +37,7 @@ from ring_doorbell.const import (
     STICKUP_CAM_ELITE_KINDS,
     STICKUP_CAM_GEN3_KINDS,
     STICKUP_CAM_KINDS,
+    STICKUP_CAM_PRO_KINDS,
     RingCapability,
 )
 from ring_doorbell.doorbot import RingDoorBell
@@ -108,6 +109,8 @@ class RingStickUpCam(RingDoorBell):
             return "Stick Up Cam Wired"
         if self.kind in STICKUP_CAM_GEN3_KINDS:
             return "Stick Up Cam (3rd Gen)"
+        if self.kind in STICKUP_CAM_PRO_KINDS:
+            return "Stick Up Cam Pro"
         if self.kind in ELITE_CAM_140_KINDS:
             return "Elite 140 4K"
         if self.kind in OUTDOOR_CAM_PRO_KINDS:
@@ -128,7 +131,12 @@ class RingStickUpCam(RingDoorBell):
             return True
         if capability == RingCapability.BATTERY:
             return (
-                self.kind in (OUTDOOR_CAM_2K_KINDS + OUTDOOR_CAM_PLUS_KINDS)
+                self.kind
+                in (
+                    OUTDOOR_CAM_2K_KINDS
+                    + OUTDOOR_CAM_PLUS_KINDS
+                    + STICKUP_CAM_PRO_KINDS
+                )
                 and self._outdoor_cam_has_battery()
             ) or (
                 self.kind
@@ -174,6 +182,7 @@ class RingStickUpCam(RingDoorBell):
                 + STICKUP_CAM_BATTERY_KINDS
                 + STICKUP_CAM_ELITE_KINDS
                 + STICKUP_CAM_GEN3_KINDS
+                + STICKUP_CAM_PRO_KINDS
                 + ELITE_CAM_140_KINDS
                 + OUTDOOR_CAM_PRO_KINDS
                 + ELITE_CAM_360_KINDS
@@ -201,6 +210,7 @@ class RingStickUpCam(RingDoorBell):
                 + STICKUP_CAM_BATTERY_KINDS
                 + STICKUP_CAM_ELITE_KINDS
                 + STICKUP_CAM_GEN3_KINDS
+                + STICKUP_CAM_PRO_KINDS
                 + ELITE_CAM_140_KINDS
                 + OUTDOOR_CAM_PRO_KINDS
                 + ELITE_CAM_360_KINDS
