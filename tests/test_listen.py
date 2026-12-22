@@ -373,6 +373,31 @@ async def test_listen_gcm_fail(auth, mocker):
 
 
 @pytest.mark.nolistenmock
+async def test_listen_registers_again_when_fcm_credentials_are_missing(auth, mocker):
+    credentials = json.loads(load_fixture("ring_listen_credentials.json"))
+    checkinmock = mocker.patch(
+        "firebase_messaging.fcmregister.FcmRegister.gcm_check_in",
+        return_value=credentials["gcm"],
+    )
+    mocker.patch(
+        "firebase_messaging.fcmregister.FcmRegister.register", return_value=credentials
+    )
+    mocker.patch("firebase_messaging.FcmPushClient.start")
+    mocker.patch("firebase_messaging.FcmPushClient.stop")
+    mocker.patch("firebase_messaging.FcmPushClient.is_started", return_value=True)
+    updated = mocker.Mock()
+
+    listener = RingEventListener(Ring(auth), {**credentials, "fcm": None}, updated)
+    try:
+        assert await listener.start()
+        checkinmock.assert_not_called()
+        updated.assert_called_once_with(credentials)
+        assert listener.subscribed is True
+    finally:
+        await listener.stop()
+
+
+@pytest.mark.nolistenmock
 async def test_listen_fcm_fail(auth, mocker, caplog):
     checkinmock = mocker.patch(
         "firebase_messaging.FcmPushClient.checkin_or_register", return_value=None
