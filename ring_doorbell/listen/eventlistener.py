@@ -74,6 +74,9 @@ class RingEventListener:
         self.subscribed = False
         self._device_model = self._ring.auth.get_device_model()
 
+        if credentials and credentials.get("fcm", {}) is None:
+            _logger.warning("Stored FCM credentials are incomplete, registering again")
+            credentials = None
         self._credentials = credentials
         self._credentials_updated_callback = credentials_updated_callback
 
