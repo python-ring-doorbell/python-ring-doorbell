@@ -73,6 +73,9 @@ class RingDoorBell(RingVideoDevice):
 
     async def async_update_health_data(self) -> None:
         """Update health attrs."""
+        if (shared_health := self._shared_health_attrs()) is not None:
+            self._health_attrs = shared_health
+            return
         resp = await self._ring.async_query(
             HEALTH_DOORBELL_ENDPOINT.format(self.device_api_id)
         )

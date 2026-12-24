@@ -84,6 +84,7 @@ CLI_TOKEN_FILE = "ring_token.cache"  # noqa: S105
 GCM_TOKEN_FILE = "ring_gcm_token.cache"  # noqa: S105
 CHIMES_ENDPOINT = "/clients_api/chimes/{0}"
 DEVICES_ENDPOINT = "/clients_api/ring_devices"
+DEVICES_V3_ENDPOINT = "/device_info/v3/devices"
 DINGS_ENDPOINT = "/clients_api/dings/active"
 DOORBELLS_ENDPOINT = "/clients_api/doorbots/{0}"
 PERSIST_TOKEN_ENDPOINT = "/clients_api/device"  # noqa: S105
@@ -105,6 +106,7 @@ SNAPSHOT_TIMESTAMP_ENDPOINT = "/clients_api/snapshots/timestamps"
 TAKE_SNAPSHOT_ENDPOINT = "/snapshots/next/{0}"
 TESTSOUND_CHIME_ENDPOINT = CHIMES_ENDPOINT + "/play_sound"
 URL_DOORBELL_HISTORY = DOORBELLS_ENDPOINT + "/history"
+DEVICES_HISTORY_V3_ENDPOINT = "/evm/v3/history/devices"
 URL_RECORDING = "/clients_api/dings/{0}/recording"
 URL_RECORDING_SHARE_PLAY = "/clients_api/dings/{0}/share/play"
 GROUP_DEVICES_ENDPOINT = GROUPS_ENDPOINT + "/{1}/devices"
@@ -206,6 +208,66 @@ ELITE_CAM_360_KINDS = ["hexa_camera_6_v1"]
 BEAM_KINDS = ["beams_ct200_transformer"]
 
 INTERCOM_KINDS = ["intercom_handset_audio", "intercom_handset_video"]
+
+# Kinds grouped by the collection they belong to in the device list
+DOORBOT_DEVICE_KINDS = frozenset(
+    (
+        *DOORBELL_KINDS,
+        *DOORBELL_2_KINDS,
+        *DOORBELL_3_KINDS,
+        *DOORBELL_4_KINDS,
+        *DOORBELL_3_PLUS_KINDS,
+        *DOORBELL_PRO_KINDS,
+        *DOORBELL_PRO_4K_BATTERY_KINDS,
+        *DOORBELL_PRO_4K_WIRED_KINDS,
+        *DOORBELL_PRO_2_KINDS,
+        *DOORBELL_ELITE_KINDS,
+        *DOORBELL_WIRED_KINDS,
+        *DOORBELL_WIRED_PLUS_2_KINDS,
+        *DOORBELL_BATTERY_PRO_KINDS,
+        *DOORBELL_BATTERY_2K_PLUS_KINDS,
+        *DOORBELL_BATTERY_KINDS,
+        *PEEPHOLE_CAM_KINDS,
+        *DOORBELL_GEN2_KINDS,
+    )
+)
+
+STICKUP_CAM_DEVICE_KINDS = frozenset(
+    (
+        *FLOODLIGHT_CAM_KINDS,
+        *FLOODLIGHT_CAM_PRO_KINDS,
+        *FLOODLIGHT_CAM_PRO_GEN2_KINDS,
+        *FLOODLIGHT_CAM_PLUS_KINDS,
+        *FLOODLIGHT_CAM_2K_KINDS,
+        *INDOOR_CAM_KINDS,
+        *INDOOR_CAM_GEN2_KINDS,
+        *INDOOR_CAM_PLUS_KINDS,
+        *INDOOR_CAM_PTZ_KINDS,
+        *INDOOR_CAM_4K_KINDS,
+        *SPOTLIGHT_CAM_BATTERY_KINDS,
+        *SPOTLIGHT_CAM_WIRED_KINDS,
+        *SPOTLIGHT_CAM_PLUS_KINDS,
+        *SPOTLIGHT_CAM_4K_PRO_KINDS,
+        *SPOTLIGHT_CAM_PRO_KINDS,
+        *STICKUP_CAM_KINDS,
+        *STICKUP_CAM_BATTERY_KINDS,
+        *STICKUP_CAM_ELITE_KINDS,
+        *STICKUP_CAM_GEN3_KINDS,
+        *OUTDOOR_CAM_2K_KINDS,
+        *OUTDOOR_CAM_PRO_KINDS,
+        *OUTDOOR_CAM_PLUS_KINDS,
+        *ELITE_CAM_140_KINDS,
+        *ELITE_CAM_360_KINDS,
+    )
+)
+
+CHIME_DEVICE_KINDS = frozenset(
+    (
+        *CHIME_KINDS,
+        *CHIME_2ND_GEN_KINDS,
+        *CHIME_PRO_KINDS,
+    )
+)
 
 # error strings
 MSG_BOOLEAN_REQUIRED = "Boolean value is required."

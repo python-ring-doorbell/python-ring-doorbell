@@ -218,6 +218,11 @@ def aioresponses_mock_fixture(request, devices_fixture, putpatch_status_fixture)
             repeat=True,
         )
         mock.get(
+            "https://api.ring.com/device_info/v3/devices",
+            payload={"devices": []},
+            repeat=True,
+        )
+        mock.get(
             re.compile(r"https:\/\/api\.ring\.com\/clients_api\/chimes\/\d+\/health"),
             payload=load_fixture_as_dict("ring_chime_health_attrs.json"),
             repeat=True,

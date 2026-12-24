@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
-from ring_doorbell import Auth, Ring, RingError
+from ring_doorbell import Auth, AuthenticationError, Ring, RingError
 from ring_doorbell.const import MSG_EXISTING_TYPE, USER_AGENT
 from ring_doorbell.util import parse_datetime
 
@@ -726,3 +726,183 @@ async def test_filtered_history_retry_budget_and_cache(ring, mocker):
         == []
     )
     assert query.await_count == 2
+
+
+def _mock_device_queries(mocker, ring, legacy, v3) -> None:
+    """Answer the legacy and v3 device list requests with the given payloads."""
+
+    async def query(url: str, *_args: object, **_kwargs: object) -> object:
+        if url == "/device_info/v3/devices":
+            if isinstance(v3, Exception):
+                raise v3
+            return mocker.Mock(json=lambda: v3)
+        return mocker.Mock(json=lambda: legacy)
+
+    mocker.patch.object(ring, "_async_query", side_effect=query)
+
+
+def _shared_device(device_id, kind, **attrs: object) -> dict:
+    return {
+        "id": device_id,
+        "kind": kind,
+        "owned": False,
+        "description": f"Shared {kind}",
+        "location_id": "shared-location",
+        **attrs,
+    }
+
+
+async def test_shared_devices_missing_from_legacy_list(auth, mocker):
+    """Devices only in the v3 list are added to the matching collection."""
+    ring = Ring(auth)
+    legacy = {
+        "doorbots": [],
+        "authorized_doorbots": [],
+        "stickup_cams": [],
+        "chimes": [],
+        "other": [],
+    }
+    v3 = {
+        "devices": [
+            _shared_device(501, "cocoa_doorbell_v2"),
+            _shared_device(502, "stickup_cam_mini_v2"),
+            _shared_device(503, "chime_pro_v2"),
+            _shared_device(504, "intercom_handset_video"),
+            _shared_device(505, "third_party_gdo"),
+        ]
+    }
+    _mock_device_queries(mocker, ring, legacy, v3)
+    await ring.async_update_devices()
+    devices = ring.devices()
+
+    doorbell = devices.get_doorbell(501)
+    assert doorbell.shared
+    assert doorbell.name == "Shared cocoa_doorbell_v2"
+    assert [d.id for d in devices.stickup_cams] == [502]
+    assert [d.id for d in devices.chimes] == [503]
+    assert [d.id for d in devices.other] == [504]
+    assert 505 not in devices.all_devices
+
+
+async def test_shared_devices_keep_legacy_data(auth, mocker):
+    """Owned devices and devices already in the legacy list are not replaced."""
+    ring = Ring(auth)
+    legacy = load_fixture_as_dict("ring_devices.json")
+    legacy_doorbell = legacy["doorbots"][0]
+    v3 = [
+        dict(legacy_doorbell, description="From v3", owned=False),
+        _shared_device(601, "lpd_v4", owned=True),
+    ]
+    _mock_device_queries(mocker, ring, legacy, v3)
+    await ring.async_update_devices()
+    devices = ring.devices()
+
+    assert (
+        devices.get_doorbell(legacy_doorbell["id"]).name
+        == (legacy_doorbell["description"])
+    )
+    assert 601 not in devices.all_devices
+
+
+async def test_shared_devices_v3_failure_keeps_legacy_list(auth, mocker):
+    """A failed v3 request leaves the legacy device list as it is."""
+    ring = Ring(auth)
+    legacy = load_fixture_as_dict("ring_devices.json")
+    _mock_device_queries(mocker, ring, legacy, RingError("v3 unavailable"))
+    await ring.async_update_devices()
+
+    assert ring.devices_data["doorbots"].keys() == {d["id"] for d in legacy["doorbots"]}
+
+
+async def test_shared_devices_v3_auth_failure_is_raised(auth, mocker):
+    """An authentication failure on the v3 request is not hidden."""
+    ring = Ring(auth)
+    legacy = load_fixture_as_dict("ring_devices.json")
+    _mock_device_queries(mocker, ring, legacy, AuthenticationError("expired"))
+    with pytest.raises(AuthenticationError):
+        await ring.async_update_devices()
+
+
+async def test_shared_devices_kept_when_v3_fails(auth, mocker):
+    """Shared devices found before survive a failed v3 request."""
+    ring = Ring(auth)
+    legacy = {"doorbots": [], "authorized_doorbots": []}
+    _mock_device_queries(
+        mocker, ring, legacy, {"devices": [_shared_device(701, "lpd_v4")]}
+    )
+    await ring.async_update_devices()
+    doorbell = ring.devices().get_doorbell(701)
+
+    _mock_device_queries(mocker, ring, legacy, RingError("v3 unavailable"))
+    await ring.async_update_devices()
+    assert ring.devices().get_doorbell(701) is doorbell
+    assert ring.shared_device_ids == {701}
+
+
+async def test_shared_device_health_from_v3_data(auth, mocker):
+    """Shared devices read health from their v3 data, not the legacy endpoint."""
+    ring = Ring(auth)
+    health = {"wifi_name": "home", "rssi": -51.0, "rssi_category": "good"}
+    _mock_device_queries(
+        mocker,
+        ring,
+        {"doorbots": []},
+        {"devices": [_shared_device(801, "doorbell_scallop_lite", health=health)]},
+    )
+    await ring.async_update_devices()
+    doorbell = ring.devices().get_doorbell(801)
+    query = mocker.patch.object(ring, "async_query")
+
+    await doorbell.async_update_health_data()
+
+    query.assert_not_called()
+    assert doorbell.wifi_name == "home"
+    assert doorbell.wifi_signal_strength == -51.0
+    assert doorbell.wifi_signal_category == "good"
+
+
+async def test_shared_device_history_from_v3_history(auth, mocker):
+    """Shared devices read history from the v3 event history."""
+    ring = Ring(auth)
+    _mock_device_queries(
+        mocker,
+        ring,
+        {"doorbots": []},
+        {"devices": [_shared_device(901, "doorbell_scallop_lite")]},
+    )
+    await ring.async_update_devices()
+    doorbell = ring.devices().get_doorbell(901)
+    events = {
+        "events": [
+            {
+                "event_id": "7350000000000000001",
+                "start_time": "2026-12-24T07:00:00Z",
+                "event_type": "ding",
+                "recording_status": "ready",
+                "is_favorite": False,
+                "cv": {"person_detected": True, "detection_type": "human"},
+            },
+            {
+                "event_id": "7350000000000000000",
+                "start_time": "2026-12-24T06:00:00Z",
+                "event_type": "motion",
+                "recording_status": "ready",
+            },
+        ]
+    }
+    query = mocker.patch.object(
+        ring, "async_query", return_value=mocker.Mock(json=lambda: events)
+    )
+
+    history = await doorbell.async_history(limit=2, kind="ding")
+
+    query.assert_called_once_with(
+        "/evm/v3/history/devices", extra_params={"source_ids": 901, "limit": 2}
+    )
+    assert history == doorbell.last_history
+    assert len(history) == 1
+    assert history[0]["id"] == 7350000000000000001
+    assert history[0]["kind"] == "ding"
+    assert history[0]["created_at"] == datetime(2026, 12, 24, 7, tzinfo=UTC)
+    assert history[0]["recording"] == {"status": "ready"}
+    assert history[0]["cv_properties"]["person_detected"] is True
