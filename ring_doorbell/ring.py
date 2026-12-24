@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 from ring_doorbell import RingEvent
 from ring_doorbell.chime import RingChime
 from ring_doorbell.doorbot import RingDoorBell
-from ring_doorbell.exceptions import RingError
+from ring_doorbell.exceptions import AuthenticationError, RingError
 from ring_doorbell.generic import RingGeneric
 from ring_doorbell.group import RingLightGroup
 from ring_doorbell.other import RingOther
@@ -22,11 +22,15 @@ from ring_doorbell.stickup_cam import RingStickUpCam
 from .const import (
     API_URI,
     API_VERSION,
+    CHIME_DEVICE_KINDS,
     DEVICES_ENDPOINT,
+    DEVICES_V3_ENDPOINT,
     DINGS_ENDPOINT,
+    DOORBOT_DEVICE_KINDS,
     GROUPS_ENDPOINT,
     INTERCOM_KINDS,
     NEW_SESSION_ENDPOINT,
+    STICKUP_CAM_DEVICE_KINDS,
 )
 
 if TYPE_CHECKING:
@@ -49,6 +53,8 @@ class Ring:
         self.subscription = None
         self.devices_data: dict[str, dict[int, dict[str, Any]]] = {}
         self._devices: RingDevices | None = None
+        # Devices found only in the v3 device list, by device ID
+        self.shared_device_ids: set[int] = set()
         self.chime_health_data = None
         self.doorbell_health_data = None
         self.dings_data: dict[Any, Any] = {}
@@ -108,13 +114,70 @@ class Ring:
         data: dict[Any, Any] = resp.json()
 
         # Index data by device ID.
-        self.devices_data = {
+        devices_data = {
             device_type: {obj["id"]: obj for obj in devices}
             for device_type, devices in data.items()
         }
+        await self._async_add_shared_devices(devices_data)
+        self.devices_data = devices_data
 
         if self._devices is not None:
             self._devices.update(self, self.devices_data)
+
+    async def _async_add_shared_devices(
+        self, devices_data: dict[str, dict[int, dict[str, Any]]]
+    ) -> None:
+        """Add devices shared with this account that the legacy list leaves out.
+
+        Ring's legacy device list can come back empty for an account that a
+        location was shared with, while the v3 device list still returns the
+        shared devices. Only devices missing from the legacy list are added, so
+        owned devices keep their legacy data. When the v3 request fails, the
+        shared devices found before are kept as they were.
+        """
+        try:
+            resp = await self._async_query(DEVICES_V3_ENDPOINT)
+            payload = resp.json()
+        except AuthenticationError:
+            raise
+        except (RingError, ValueError) as ex:
+            _logger.debug("Unable to fetch the v3 device list: %s", ex)
+            self._keep_shared_devices(devices_data)
+            return
+
+        records = payload.get("devices") if isinstance(payload, dict) else payload
+        if not isinstance(records, list):
+            self._keep_shared_devices(devices_data)
+            return
+
+        known_ids = {
+            device_id for devices in devices_data.values() for device_id in devices
+        }
+        shared_ids: set[int] = set()
+        for record in records:
+            if not isinstance(record, dict) or record.get("owned") is True:
+                continue
+            device_id = record.get("id")
+            if not isinstance(device_id, int) or device_id in known_ids:
+                continue
+            device_type = _shared_device_type(record.get("kind"))
+            if device_type is None:
+                _logger.debug("Skipping shared device of kind %s", record.get("kind"))
+                continue
+            devices_data.setdefault(device_type, {})[device_id] = record
+            known_ids.add(device_id)
+            shared_ids.add(device_id)
+        self.shared_device_ids = shared_ids
+
+    def _keep_shared_devices(
+        self, devices_data: dict[str, dict[int, dict[str, Any]]]
+    ) -> None:
+        """Carry the shared devices from the last update into devices_data."""
+        for device_type, devices in self.devices_data.items():
+            for device_id in self.shared_device_ids.intersection(devices):
+                devices_data.setdefault(device_type, {}).setdefault(
+                    device_id, devices[device_id]
+                )
 
     async def async_update_dings(self) -> None:
         """Update dings data."""
@@ -316,6 +379,19 @@ class Ring:
                 return self.auth._dep_handler.get_api_query(self, name)  # noqa: SLF001
             msg = f"{self.__class__.__name__} has no attribute {name!r}"
             raise AttributeError(msg)
+
+
+def _shared_device_type(kind: Any) -> str | None:
+    """Return the device collection a shared v3 device belongs in."""
+    if kind in DOORBOT_DEVICE_KINDS:
+        return "authorized_doorbots"
+    if kind in STICKUP_CAM_DEVICE_KINDS:
+        return "stickup_cams"
+    if kind in CHIME_DEVICE_KINDS:
+        return "chimes"
+    if kind in INTERCOM_KINDS:
+        return "other"
+    return None
 
 
 class RingDevices:

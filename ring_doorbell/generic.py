@@ -9,12 +9,21 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytz
 
-from ring_doorbell.const import URL_DOORBELL_HISTORY, RingCapability
+from ring_doorbell.const import (
+    DEVICES_HISTORY_V3_ENDPOINT,
+    URL_DOORBELL_HISTORY,
+    RingCapability,
+)
 from ring_doorbell.util import (
     parse_datetime,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _history_event_id(event_id: str) -> int | str:
+    """Return a v3 history event ID as an int, like legacy history IDs."""
+    return int(event_id) if event_id.isdigit() else event_id
 
 
 class RingGeneric:
@@ -52,6 +61,59 @@ class RingGeneric:
     async def async_update_health_data(self) -> None:
         """Update the health data."""
         raise NotImplementedError
+
+    def _shared_health_attrs(self) -> dict[str, Any] | None:
+        """Return health from the v3 device data of a shared device.
+
+        Ring answers 404 to the legacy health endpoint for shared devices, but
+        the v3 device list includes their health. Returns None for other
+        devices.
+        """
+        if self.device_api_id not in self._ring.shared_device_ids:
+            return None
+        health = self._attrs.get("health") or {}
+        return {
+            "wifi_name": health.get("wifi_name"),
+            "latest_signal_strength": health.get("rssi"),
+            "latest_signal_category": health.get("rssi_category"),
+            "firmware": health.get("firmware_version_status"),
+            "battery_percentage": health.get("battery_percentage"),
+        }
+
+    async def _async_query_history(
+        self, limit: int, older_than: int | None
+    ) -> list[dict[str, Any]]:
+        """Query one page of history in the legacy history shape."""
+        if self.device_api_id not in self._ring.shared_device_ids:
+            params: dict[str, Any] = {"limit": limit}
+            if older_than:
+                params["older_than"] = older_than
+            url = URL_DOORBELL_HISTORY.format(self.device_api_id)
+            resp = await self._ring.async_query(url, extra_params=params)
+            return resp.json()
+
+        # Ring answers 404 to the legacy history endpoint for shared devices.
+        if older_than:
+            _LOGGER.debug("older_than is not supported for shared devices")
+        resp = await self._ring.async_query(
+            DEVICES_HISTORY_V3_ENDPOINT,
+            extra_params={"source_ids": self.device_api_id, "limit": limit},
+        )
+        return [
+            {
+                "id": _history_event_id(event["event_id"]),
+                "created_at": event["start_time"],
+                "kind": event.get("event_type"),
+                "favorite": event.get("is_favorite", False),
+                "recording": {"status": event.get("recording_status")},
+                "cv_properties": {
+                    key: (event.get("cv") or {}).get(key)
+                    for key in ("person_detected", "stream_broken", "detection_type")
+                },
+                "doorbot": {"id": self.device_api_id, "description": self.name},
+            }
+            for event in resp.json().get("events") or []
+        ]
 
     @property
     def _attrs(self) -> dict[str, Any]:
@@ -160,7 +222,7 @@ class RingGeneric:
         """Return the result of the last history query."""
         return self._last_history
 
-    async def async_history(  # noqa: C901, PLR0913, PLR0912
+    async def async_history(  # noqa: C901, PLR0913
         self,
         *,
         limit: int = 30,
@@ -192,13 +254,7 @@ class RingGeneric:
         retry = min(retry, 10)
 
         while True:
-            params = {"limit": limit}
-            if older_than:
-                params["older_than"] = older_than
-
-            url = URL_DOORBELL_HISTORY.format(self.device_api_id)
-            resp = await self._ring.async_query(url, extra_params=params)
-            response = resp.json()
+            response = await self._async_query_history(limit, older_than)
 
             # cherrypick only the selected kind events
             if kind:
