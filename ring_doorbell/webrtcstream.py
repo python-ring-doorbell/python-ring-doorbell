@@ -431,6 +431,11 @@ class RingWebRtcStream:
             text = message["body"]["text"]
             if text == "camera_connected":
                 _LOGGER.debug("Notification received: %s", text)
+                if not self.is_alive or self.websocket is None:
+                    _LOGGER.debug(
+                        "Ignoring camera_connected notification after stream close"
+                    )
+                    return
                 camera_options = self.get_session_message(
                     "camera_options", {"stealth_mode": False}
                 )

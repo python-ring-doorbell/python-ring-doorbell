@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiohttp import ClientSession, web
@@ -190,3 +190,34 @@ async def test_sdp_wait_timeout_is_ring_error(mocker):
     with pytest.raises(RingError, match="Unable to generate RTC stream in time"):
         await stream.generate("offer")
     assert not stream.is_alive
+
+
+async def test_camera_connected_notification_after_close_is_ignored():
+    """Test a camera_connected notification does not send once the socket is gone."""
+    stream = RingWebRtcStream(MagicMock(), 123)
+    stream.dialog_id = "dialog"
+    stream.is_alive = False
+    stream.websocket = None
+
+    await stream.handle_message(
+        '{"method": "notification", "body": {"text": "camera_connected"}}'
+    )
+
+    assert stream.websocket is None
+
+
+async def test_camera_connected_notification_sends_camera_options():
+    """Test a camera_connected notification still sends when the stream is alive."""
+    stream = RingWebRtcStream(MagicMock(), 123)
+    stream.dialog_id = "dialog"
+    stream.websocket = MagicMock()
+    stream.websocket.send_json = AsyncMock()
+
+    await stream.handle_message(
+        '{"method": "notification", "body": {"text": "camera_connected"}}'
+    )
+
+    stream.websocket.send_json.assert_awaited_once()
+    sent = stream.websocket.send_json.await_args.args[0]
+    assert sent["method"] == "camera_options"
+    assert sent["body"]["stealth_mode"] is False
