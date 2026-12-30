@@ -18,7 +18,6 @@ from json import loads as json_loads
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from aiohttp import ClientError, WSMsgType
-from async_timeout import timeout as asyncio_timeout
 
 from ring_doorbell.const import (
     APP_API_URI,
@@ -121,7 +120,7 @@ class RingWebRtcStream:
             self.insert_ice_candidates()
         else:
             with contextlib.suppress(TimeoutError):
-                async with asyncio_timeout(SDP_ANSWER_TIMEOUT):
+                async with asyncio.timeout(SDP_ANSWER_TIMEOUT):
                     await self._sdp_answer_event.wait()
 
         if not self.sdp:
@@ -209,7 +208,7 @@ class RingWebRtcStream:
 
     async def on_ice_candidate(self, candidate: str, m_line_index: int) -> None:
         """Send an ICE candidate."""
-        async with asyncio_timeout(10):
+        async with asyncio.timeout(10):
             await self._offered_event.wait()
 
         if not self.is_alive or self.websocket is None:

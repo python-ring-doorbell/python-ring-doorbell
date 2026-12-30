@@ -135,15 +135,6 @@ wheels = [
 ]
 
 [[package]]
-name = "async-timeout"
-version = "5.0.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a5/ae/136395dfbfe00dfc94da3f3e136d0b13f394cba8f4841120e34226265780/async_timeout-5.0.1.tar.gz", hash = "sha256:d9321a7a3d5a6a5e187e824d2fa0793ce379a202935782d555d6e9d2735677d3", size = 9274, upload-time = "2024-11-06T16:41:39.6Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/fe/ba/e2081de779ca30d473f21f5b30e0e737c438205440784c7dfc81efc2b029/async_timeout-5.0.1-py3-none-any.whl", hash = "sha256:39e3809566ff85354557ec2398b55e096c8364bacac9405a7a1fa429e77fe76c", size = 6233, upload-time = "2024-11-06T16:41:37.9Z" },
-]
-
-[[package]]
 name = "asyncclick"
 version = "8.1.7.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1158,7 +1149,6 @@ source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
     { name = "aiohttp" },
-    { name = "async-timeout" },
     { name = "asyncclick" },
     { name = "firebase-messaging" },
     { name = "oauthlib" },
@@ -1196,7 +1186,6 @@ dev = [
 requires-dist = [
     { name = "aiofiles", specifier = ">=23" },
     { name = "aiohttp", specifier = ">=3" },
-    { name = "async-timeout", specifier = ">=3.0.0" },
     { name = "asyncclick", specifier = ">=8.1.7.1" },
     { name = "firebase-messaging", specifier = ">=0.4.0" },
     { name = "myst-parser", marker = "extra == 'docs'" },
