@@ -10,7 +10,6 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
-from async_timeout import timeout as asyncio_timeout
 from firebase_messaging import FcmPushClientRunState, FcmRegisterConfig
 
 from ring_doorbell.const import (
@@ -242,7 +241,7 @@ class RingEventListener:
             **self._callbacks,
         }
         try:
-            async with asyncio_timeout(timeout):
+            async with asyncio.timeout(timeout):
                 self._receiver_start_called = True
                 await receiver.start()
                 while not receiver.is_started():  # noqa: ASYNC110
