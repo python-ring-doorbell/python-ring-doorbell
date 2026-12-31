@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from typing import TYPE_CHECKING
 
@@ -15,6 +17,9 @@ _logger = logging.getLogger(__name__)
 # The app data keys holding a Web Push header, and the parameter of that
 # header which firebase-messaging needs to decrypt the message.
 _WEBPUSH_HEADER_PARAMS = {"crypto-key": "dh", "encryption": "salt"}
+
+# How long stop() waits for the cancelled tasks to finish.
+STOP_TIMEOUT = 5
 
 
 def normalize_webpush_header(header: str, name: str) -> str:
@@ -67,3 +72,33 @@ class RingFcmPushClient(FcmPushClient):
             _logger.exception(
                 "Unable to handle push message %s, skipping it", msg.persistent_id
             )
+
+    async def _do_writer_close(self) -> None:
+        # FcmPushClient closes the connection gracefully, which waits for the
+        # server to answer the TLS close. When the listen task is cancelled,
+        # as Home Assistant does at shutdown, that wait can't be interrupted
+        # and lasts until the TLS shutdown timeout. Abort the connection
+        # instead; nothing is sent on it after this.
+        writer = self.writer
+        self.writer = None
+        if writer:
+            writer.transport.abort()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+
+    async def stop(self) -> None:
+        """Stop the client and wait for its tasks to finish.
+
+        FcmPushClient.stop() only cancels the tasks, so they can still be
+        running when it returns.
+        """
+        tasks = [task for task in self.tasks if not task.done()]
+        await super().stop()
+        if tasks:
+            _, pending = await asyncio.wait(tasks, timeout=STOP_TIMEOUT)
+            if pending:
+                _logger.debug(
+                    "%s push client tasks still running %ss after stop",
+                    len(pending),
+                    STOP_TIMEOUT,
+                )
