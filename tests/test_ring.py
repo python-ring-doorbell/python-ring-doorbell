@@ -186,6 +186,23 @@ def test_osprey_floodlight_attributes(ring):
     assert dev.siren == 0
 
 
+@pytest.mark.parametrize(
+    ("health", "has_battery"),
+    [
+        pytest.param({"battery_present": True}, True, id="battery"),
+        pytest.param({"battery_present": False}, False, id="wired"),
+    ],
+)
+def test_spotlight_cam_2k(ring, health, has_battery):
+    dev = ring.devices()["stickup_cams"][0]
+    dev._attrs["kind"] = "lionfish_spotlight"
+    dev._attrs["health"] = health
+    assert dev.model == "Spotlight Cam 2K"
+    for capability in ("light", "siren", "motion_detection", "video", "history"):
+        assert dev.has_capability(capability)
+    assert dev.has_capability("battery") is has_battery
+
+
 def test_wired_doorbell_4k_pro(ring):
     dev = ring.devices()["doorbots"][0]
     dev._attrs["kind"] = "cocoa_doorbell_v5"
