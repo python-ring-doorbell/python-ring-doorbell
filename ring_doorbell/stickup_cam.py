@@ -28,6 +28,7 @@ from ring_doorbell.const import (
     SIREN_DURATION_MAX,
     SIREN_DURATION_MIN,
     SIREN_ENDPOINT,
+    SPOTLIGHT_CAM_2K_KINDS,
     SPOTLIGHT_CAM_4K_PRO_KINDS,
     SPOTLIGHT_CAM_BATTERY_KINDS,
     SPOTLIGHT_CAM_PLUS_KINDS,
@@ -96,6 +97,8 @@ class RingStickUpCam(RingDoorBell):
             )
         if self.kind in SPOTLIGHT_CAM_PLUS_KINDS:
             return "Spotlight Cam Plus"
+        if self.kind in SPOTLIGHT_CAM_2K_KINDS:
+            return "Spotlight Cam 2K"
         if self.kind in SPOTLIGHT_CAM_4K_PRO_KINDS:
             return "Spotlight Cam 4K Pro"
         if self.kind in SPOTLIGHT_CAM_PRO_KINDS:
@@ -128,7 +131,12 @@ class RingStickUpCam(RingDoorBell):
             return True
         if capability == RingCapability.BATTERY:
             return (
-                self.kind in (OUTDOOR_CAM_2K_KINDS + OUTDOOR_CAM_PLUS_KINDS)
+                self.kind
+                in (
+                    OUTDOOR_CAM_2K_KINDS
+                    + OUTDOOR_CAM_PLUS_KINDS
+                    + SPOTLIGHT_CAM_2K_KINDS
+                )
                 and self._outdoor_cam_has_battery()
             ) or (
                 self.kind
@@ -149,6 +157,7 @@ class RingStickUpCam(RingDoorBell):
                 + SPOTLIGHT_CAM_BATTERY_KINDS
                 + SPOTLIGHT_CAM_WIRED_KINDS
                 + SPOTLIGHT_CAM_PLUS_KINDS
+                + SPOTLIGHT_CAM_2K_KINDS
                 + SPOTLIGHT_CAM_4K_PRO_KINDS
                 + SPOTLIGHT_CAM_PRO_KINDS
             )
@@ -169,6 +178,7 @@ class RingStickUpCam(RingDoorBell):
                 + SPOTLIGHT_CAM_BATTERY_KINDS
                 + SPOTLIGHT_CAM_WIRED_KINDS
                 + SPOTLIGHT_CAM_PLUS_KINDS
+                + SPOTLIGHT_CAM_2K_KINDS
                 + SPOTLIGHT_CAM_4K_PRO_KINDS
                 + SPOTLIGHT_CAM_PRO_KINDS
                 + STICKUP_CAM_BATTERY_KINDS
@@ -195,6 +205,7 @@ class RingStickUpCam(RingDoorBell):
                 + SPOTLIGHT_CAM_BATTERY_KINDS
                 + SPOTLIGHT_CAM_WIRED_KINDS
                 + SPOTLIGHT_CAM_PLUS_KINDS
+                + SPOTLIGHT_CAM_2K_KINDS
                 + SPOTLIGHT_CAM_4K_PRO_KINDS
                 + SPOTLIGHT_CAM_PRO_KINDS
                 + STICKUP_CAM_KINDS
