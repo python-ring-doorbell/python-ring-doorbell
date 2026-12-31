@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import datetime
 import logging
 import os
+import ssl
 from base64 import urlsafe_b64encode
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
@@ -15,10 +21,15 @@ from cryptography.hazmat.primitives.serialization import (
     PrivateFormat,
     PublicFormat,
 )
-from firebase_messaging import FcmPushClient, FcmRegisterConfig
+from cryptography.x509.oid import NameOID
+from firebase_messaging import FcmPushClient, FcmPushClientRunState, FcmRegisterConfig
 from firebase_messaging.proto.mcs_pb2 import DataMessageStanza
 from http_ece import encrypt
 from ring_doorbell.listen.fcmclient import RingFcmPushClient, normalize_webpush_header
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+    from pathlib import Path
 
 APP_ID = "wp:receiver.push.com#test"
 PERSISTENT_ID = "0:1234567890123456%0000000000000000"
@@ -167,3 +178,120 @@ def test_undecodable_message_is_skipped(
 
     assert received == []
     assert f"Unable to handle push message {PERSISTENT_ID}" in caplog.text
+
+
+def _self_signed_tls(tmp_path: Path) -> tuple[ssl.SSLContext, ssl.SSLContext]:
+    """Return server and client TLS contexts for a localhost certificate."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    cert_file = tmp_path / "cert.pem"
+    key_file = tmp_path / "key.pem"
+    cert_file.write_bytes(cert.public_bytes(Encoding.PEM))
+    key_file.write_bytes(
+        key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+    )
+    server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    server.load_cert_chain(cert_file, key_file)
+    client = ssl.create_default_context(cafile=cert_file)
+    return server, client
+
+
+@contextlib.asynccontextmanager
+async def _connected_client(
+    factory: PushMessageFactory, tmp_path: Path
+) -> AsyncIterator[tuple[RingFcmPushClient, list[asyncio.Task[Any]]]]:
+    """Yield a started client connected to a server that never reads.
+
+    The server never answers the TLS close, so a graceful close of the
+    connection waits for the TLS shutdown timeout.
+    """
+    server_tls, client_tls = _self_signed_tls(tmp_path)
+    connected = asyncio.Event()
+    server_writers: list[asyncio.StreamWriter] = []
+
+    async def handle(
+        _reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        writer.transport.pause_reading()  # type: ignore[attr-defined]
+        server_writers.append(writer)
+        connected.set()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0, ssl=server_tls)
+    port = server.sockets[0].getsockname()[1]
+    client = _client(RingFcmPushClient, factory, [])
+    assert isinstance(client, RingFcmPushClient)
+
+    async def connect() -> bool:
+        client.reader, client.writer = await asyncio.open_connection(
+            "127.0.0.1", port, ssl=client_tls, server_hostname="localhost"
+        )
+        return True
+
+    async def login() -> None:
+        client.run_state = FcmPushClientRunState.STARTED
+
+    async def monitor() -> None:
+        await connected.wait()
+
+    client._connect_with_retry = connect  # type: ignore[method-assign]
+    client._login = login  # type: ignore[method-assign]
+    client._do_monitor = monitor  # type: ignore[method-assign]
+
+    await client.start()
+    await connected.wait()
+    await asyncio.sleep(0.1)
+    tasks = list(client.tasks)
+    client_writer = client.writer
+    try:
+        yield client, tasks
+    finally:
+        for writer in [*server_writers, client_writer]:
+            if writer is not None:
+                writer.transport.abort()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.nolistenmock
+@pytest.mark.allow_hosts(["127.0.0.1"])
+async def test_stop_waits_for_listen_task(
+    factory: PushMessageFactory, tmp_path: Path
+) -> None:
+    """stop() returns once the listen task has finished."""
+    async with _connected_client(factory, tmp_path) as (client, tasks):
+        await asyncio.wait_for(client.stop(), timeout=10)
+
+        assert all(task.done() for task in tasks)
+
+
+@pytest.mark.nolistenmock
+@pytest.mark.allow_hosts(["127.0.0.1"])
+async def test_cancelled_listen_task_finishes(
+    factory: PushMessageFactory, tmp_path: Path
+) -> None:
+    """A cancelled listen task finishes without waiting for the TLS close.
+
+    Home Assistant cancels the task directly at shutdown, without calling
+    stop(), and reports a task still running after 5 seconds as one that
+    could not be canceled.
+    """
+    async with _connected_client(factory, tmp_path) as (_, tasks):
+        for task in tasks:
+            task.cancel()
+        _, pending = await asyncio.wait(tasks, timeout=1)
+
+        assert not pending
